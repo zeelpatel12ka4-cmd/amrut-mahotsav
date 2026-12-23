@@ -1,0 +1,450 @@
+import { env } from '../config/env.js';
+import { getSupabaseAdmin } from '../config/supabase.js';
+import { normalizePhone, maskPhone } from '../utils/phone.js';
+import { normalizeNameForMatch, trimCollapseSpaces } from '../utils/normalize.js';
+import {
+  deriveOverallDuplicateStatus,
+  mergeAndScoreCandidates,
+} from '../utils/duplicate.js';
+import {
+  buildQrVerificationUrl,
+  decryptQrToken,
+  encryptQrToken,
+  generateOpaqueQrToken,
+  hashIp,
+  hashQrToken,
+  renderQrSvg,
+  signCapabilityToken,
+  verifyCapabilityToken,
+} from '../utils/qr-crypto.js';
+import { Errors } from '../utils/errors.js';
+import { renderIdCardsPdf } from '../integrations/pdf/pdf-renderer.js';
+import type { CardLayoutConfig } from '../integrations/pdf/id-card-template.js';
+import type { AuthStaff } from '../middleware/index.js';
+import type { z } from 'zod';
+import type { RegistrationInputSchema, RegistrationUpdateSchema } from '../validators/schemas.js';
+
+type RegistrationInput = z.infer<typeof RegistrationInputSchema>;
+type RegistrationUpdate = z.infer<typeof RegistrationUpdateSchema>;
+
+export async function lookupAlumniReference(mobileRaw: string, fullName?: string) {
+  const admin = getSupabaseAdmin();
+  const phone = normalizePhone(mobileRaw);
+  if (!phone.e164) return [];
+
+  const { data, error } = await admin
+    .from('alumni_master')
+    .select('id, full_name_raw, mobile_e164, school_id, school_raw, last_study_year_num, year_of_birth_num, birth_place_raw, current_city_raw, qualification_raw, occupation_raw')
+    .eq('mobile_e164', phone.e164)
+    .limit(10);
+  if (error) throw error;
+
+  return (data ?? []).map((row) => ({
+    alumniId: row.id,
+    fullName: row.full_name_raw,
+    maskedMobile: maskPhone(row.mobile_e164),
+    schoolId: row.school_id,
+    schoolRaw: row.school_raw,
+    lastStudyYear: row.last_study_year_num,
+    yearOfBirth: row.year_of_birth_num,
+    birthPlace: row.birth_place_raw,
+    currentCity: row.current_city_raw,
+    qualification: row.qualification_raw,
+    occupation: row.occupation_raw,
+    // Explicitly clarify reference status!
+    isEventRegistered: false,
+    nameMatchHint: fullName ? normalizeNameForMatch(row.full_name_raw) === normalizeNameForMatch(fullName) : undefined,
+  }));
+}
+
+export async function createRegistration(
+  input: RegistrationInput,
+  opts: {
+    idempotencyKey?: string;
+    staff?: AuthStaff;
+    requestId: string;
+    ip?: string;
+  },
+) {
+  const admin = getSupabaseAdmin();
+
+  // Check idempotency_key FIRST so double-taps / network retries replay cleanly
+  // instead of tripping the duplicate-person 409 warning!
+  if (opts.idempotencyKey && opts.idempotencyKey.trim()) {
+    const { data: existingIdem } = await admin
+      .from('event_registrations')
+      .select('id, registration_id, status, duplicate_review_status, mobile_verified, qr_tokens(status, token_encrypted)')
+      .eq('idempotency_key', opts.idempotencyKey.trim())
+      .maybeSingle();
+    if (existingIdem) {
+      const activeQr = ((existingIdem.qr_tokens as { status: string; token_encrypted: string | null }[]) ?? [])
+        .find((q) => q.status === 'active');
+      const qrToken = activeQr?.token_encrypted ? decryptQrToken(activeQr.token_encrypted) : '';
+      return {
+        id: String(existingIdem.id),
+        registrationId: String(existingIdem.registration_id),
+        status: String(existingIdem.status),
+        duplicateReviewStatus: String(existingIdem.duplicate_review_status),
+        replayed: true,
+        mobileVerified: Boolean(existingIdem.mobile_verified),
+        qrPayloadUrl: qrToken ? buildQrVerificationUrl(qrToken) : '',
+        capabilityToken: signCapabilityToken(String(existingIdem.id)),
+        duplicateWarnings: 0,
+      };
+    }
+  }
+
+  const { data: settingsRow } = await admin.from('system_settings').select('value').eq('key', 'event_config').single();
+  const cfg = (settingsRow?.value as Record<string, unknown> | undefined) ?? {};
+  const isSelf = !opts.staff;
+  if (isSelf && cfg.selfRegistrationOpen === false) {
+    throw Errors.badRequest('REGISTRATION_CLOSED', 'Public self-registration is currently closed', 'જાહેર નોંધણી હાલ બંધ છે.');
+  }
+
+  const phone = normalizePhone(input.mobile);
+  if (!phone.e164) {
+    throw Errors.badRequest('INVALID_PHONE', 'Please enter a valid mobile number with country code', 'કૃપા કરીને માન્ય મોબાઇલ નંબર દાખલ કરો.');
+  }
+
+  const whatsappRaw = input.whatsappSameAsMobile ? input.mobile : (input.whatsapp ?? null);
+  const whatsappNorm = whatsappRaw ? normalizePhone(whatsappRaw) : null;
+  const fullNameClean = trimCollapseSpaces(input.fullName);
+  const fullNameNorm = normalizeNameForMatch(fullNameClean);
+
+  // Determine authoritative source server-side (client can never spoof staff source!)
+  const source = opts.staff
+    ? opts.staff.role === 'volunteer'
+      ? input.channel === 'flutter' ? 'volunteer_flutter' : 'volunteer_web'
+      : 'admin_manual'
+    : input.channel === 'flutter' ? 'self_flutter' : 'self_web';
+
+  // Fetch possible duplicate candidates by BOTH:
+  //  (a) exact normalized mobile (catches shared family phones & repeat mobile entries)
+  //  (b) school_id + last_study_year OR normalized full_name (catches same person using a DIFFERENT phone!)
+  const schoolYearQuery = input.schoolId
+    ? admin
+        .from('event_registrations')
+        .select('id, registration_id, full_name, mobile_e164, school_id, last_study_year, year_of_birth, status')
+        .eq('school_id', input.schoolId)
+        .eq('last_study_year', input.lastStudyYear)
+        .neq('status', 'deactivated')
+        .limit(30)
+    : admin
+        .from('event_registrations')
+        .select('id, registration_id, full_name, mobile_e164, school_id, last_study_year, year_of_birth, status')
+        .eq('full_name_norm', fullNameNorm)
+        .neq('status', 'deactivated')
+        .limit(20);
+
+  const [{ data: existingByPhone }, { data: existingBySchoolYear }, { data: refMatches }] = await Promise.all([
+    admin
+      .from('event_registrations')
+      .select('id, registration_id, full_name, mobile_e164, school_id, last_study_year, year_of_birth, status')
+      .eq('mobile_e164', phone.e164)
+      .neq('status', 'deactivated')
+      .limit(20),
+    schoolYearQuery,
+    admin
+      .from('alumni_master')
+      .select('id, full_name_raw, mobile_e164, school_id, last_study_year_num, year_of_birth_num')
+      .eq('mobile_e164', phone.e164)
+      .limit(20),
+  ]);
+
+  const subject = {
+    fullName: fullNameClean,
+    mobileE164: phone.e164,
+    schoolId: input.schoolId ?? null,
+    lastStudyYear: input.lastStudyYear,
+    yearOfBirth: input.yearOfBirth ?? null,
+  };
+
+  const toRegCand = (r: { id: string; registration_id: string; full_name: string; mobile_e164: string; school_id: string | null; last_study_year: number; year_of_birth: number | null }) => ({
+    id: r.id,
+    kind: 'event_registration' as const,
+    registrationId: r.registration_id,
+    fullName: r.full_name,
+    mobileE164: r.mobile_e164,
+    schoolId: r.school_id,
+    lastStudyYear: r.last_study_year,
+    yearOfBirth: r.year_of_birth,
+  });
+
+  const scored = mergeAndScoreCandidates(subject, [
+    (existingByPhone ?? []).map(toRegCand),
+    (existingBySchoolYear ?? []).map(toRegCand),
+    (refMatches ?? []).map((a) => ({
+      id: a.id,
+      kind: 'alumni_master' as const,
+      fullName: a.full_name_raw,
+      mobileE164: a.mobile_e164,
+      schoolId: a.school_id,
+      lastStudyYear: a.last_study_year_num,
+      yearOfBirth: a.year_of_birth_num,
+    })),
+  ]);
+
+  const overallDupStatus = deriveOverallDuplicateStatus(scored);
+
+  // If high-confidence active registration match & caller hasn't acknowledged shared-contact distinction:
+  const highMatch = scored.find((s) => s.kind === 'event_registration' && s.status === 'needs_review');
+  if (highMatch && !input.confirmDistinctFromDuplicate) {
+    throw Errors.conflict(
+      'POSSIBLE_DUPLICATE_FOUND',
+      'A very similar event registration already exists. Confirm if this is a different person sharing the same mobile number.',
+      'આ જ વિગતો સાથે પહેલેથી નોંધણી મળેલ છે. જો તમે સમાન મોબાઇલ નંબર ધરાવતી અલગ વ્યક્તિ હોવ તો પુષ્ટિ કરો.',
+      {
+        existingRegistrationId: highMatch.registrationId,
+        score: highMatch.score,
+        signals: highMatch.signals,
+      },
+    );
+  }
+
+  const opaqueToken = generateOpaqueQrToken();
+  const tokenHash = hashQrToken(opaqueToken);
+  const tokenEnc = encryptQrToken(opaqueToken);
+  const prefix = String(cfg.registrationPrefix ?? env.REGISTRATION_ID_PREFIX);
+
+  const dupPayload = scored.map((s) => ({
+    candidate_registration_id: s.kind === 'event_registration' ? s.candidateId : '',
+    candidate_alumni_id: s.kind === 'alumni_master' ? s.candidateId : '',
+    match_score: s.score,
+    match_signals: s.signals,
+    status: s.status,
+  }));
+
+  const { data: rpcRes, error } = await admin.rpc('create_event_registration', {
+    p_full_name: fullNameClean,
+    p_full_name_norm: fullNameNorm,
+    p_mobile_raw: phone.raw,
+    p_mobile_e164: phone.e164,
+    p_mobile_verified: false, // OTP disabled => explicitly marked unverified!
+    p_whatsapp_raw: whatsappRaw,
+    p_whatsapp_e164: whatsappNorm?.e164 ?? null,
+    p_school_id: input.schoolId ?? null,
+    p_school_other_text: input.schoolOtherText ?? null,
+    p_last_study_year: input.lastStudyYear,
+    p_birth_place: input.birthPlace ?? null,
+    p_current_city: input.currentCity ?? null,
+    p_current_address: input.currentAddress ?? null,
+    p_year_of_birth: input.yearOfBirth ?? null,
+    p_qualification: input.qualification ?? null,
+    p_occupation: input.occupation ?? null,
+    p_email: input.email || null,
+    p_additional_note: input.additionalNote ?? null,
+    p_source: source,
+    p_idempotency_key: opts.idempotencyKey ?? null,
+    p_token_hash: tokenHash,
+    p_token_encrypted: tokenEnc,
+    p_prefix: prefix,
+    p_counter_id: opts.staff?.assignedCounterId ?? null,
+    p_created_by: opts.staff?.id ?? null,
+    p_actor_role: opts.staff?.role ?? 'student_public',
+    p_matched_alumni_id: input.matchedAlumniId ?? null,
+    p_request_id: opts.requestId,
+    p_ip_hash: hashIp(opts.ip),
+    p_duplicate_candidates: dupPayload,
+    p_duplicate_review_status: overallDupStatus === 'needs_review' && input.confirmDistinctFromDuplicate
+      ? 'possible_match'
+      : overallDupStatus,
+    p_initial_status: 'confirmed',
+  });
+  if (error) throw error;
+
+  const regUuid = String(rpcRes.id);
+  const regCode = String(rpcRes.registration_id);
+  const capabilityToken = signCapabilityToken(regUuid);
+
+  // If replayed, decrypt active token safely so client receives identical pass
+  let returnedQr = opaqueToken;
+  if (rpcRes.replayed) {
+    const { data: activeQr } = await admin
+      .from('qr_tokens')
+      .select('token_encrypted')
+      .eq('registration_id', regUuid)
+      .eq('status', 'active')
+      .single();
+    if (activeQr?.token_encrypted) returnedQr = decryptQrToken(activeQr.token_encrypted);
+  }
+
+  return {
+    id: regUuid,
+    registrationId: regCode,
+    status: String(rpcRes.status),
+    duplicateReviewStatus: String(rpcRes.duplicate_review_status),
+    replayed: Boolean(rpcRes.replayed),
+    mobileVerified: false,
+    qrPayloadUrl: buildQrVerificationUrl(returnedQr),
+    capabilityToken,
+    duplicateWarnings: scored.filter((s) => s.kind === 'event_registration').length,
+  };
+}
+
+export async function getRegistrationByIdOrCode(idOrCode: string) {
+  const admin = getSupabaseAdmin();
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrCode);
+  const query = admin
+    .from('event_registrations')
+    .select('*, schools(name_gu, name_en), qr_tokens(id, status, token_encrypted, pdf_storage_path, issued_at), attendance(id, event_date, check_in_time, scan_method, status, counter_id, correction_reason, offline_sheet_ref)');
+  const { data, error } = await (isUuid ? query.eq('id', idOrCode) : query.eq('registration_id', idOrCode.toUpperCase())).single();
+  if (error || !data) throw Errors.notFound('Registration not found', 'નોંધણી મળી નથી.');
+  return data;
+}
+
+export async function getProtectedConfirmation(
+  idOrCode: string,
+  capabilityToken: string | undefined,
+  staff: AuthStaff | undefined,
+) {
+  const reg = await getRegistrationByIdOrCode(idOrCode);
+  // TR-FR-027: Registration ID alone NEVER grants access!
+  const authorized = Boolean(staff) || verifyCapabilityToken(capabilityToken, String(reg.id));
+  if (!authorized) {
+    throw Errors.forbidden('Valid ownership token or staff login required to view this pass.');
+  }
+  const activeQr = (reg.qr_tokens as { id: string; status: string; token_encrypted: string | null }[] ?? [])
+    .find((q) => q.status === 'active');
+  const qrUrl = activeQr?.token_encrypted ? buildQrVerificationUrl(decryptQrToken(activeQr.token_encrypted)) : null;
+
+  return {
+    id: reg.id,
+    registrationId: reg.registration_id,
+    fullName: reg.full_name,
+    schoolNameGu: (reg.schools as { name_gu?: string } | null)?.name_gu ?? reg.school_other_text ?? '',
+    schoolNameEn: (reg.schools as { name_en?: string } | null)?.name_en ?? reg.school_other_text ?? '',
+    lastStudyYear: reg.last_study_year,
+    mobileMasked: maskPhone(reg.mobile_e164),
+    mobileVerified: reg.mobile_verified,
+    status: reg.status,
+    duplicateReviewStatus: reg.duplicate_review_status,
+    qrPayloadUrl: qrUrl,
+    qrStatus: activeQr?.status ?? 'revoked',
+    eventDay1: env.EVENT_DAY_1,
+    eventDay2: env.EVENT_DAY_2,
+    attendance: reg.attendance ?? [],
+  };
+}
+
+export async function buildAndCacheSingleIdCardPdf(
+  idOrCode: string,
+  capabilityToken: string | undefined,
+  staff: AuthStaff | undefined,
+): Promise<{ buffer: Buffer; filename: string }> {
+  const admin = getSupabaseAdmin();
+  const reg = await getRegistrationByIdOrCode(idOrCode);
+  const authorized = Boolean(staff) || verifyCapabilityToken(capabilityToken, String(reg.id));
+  if (!authorized) throw Errors.forbidden('Valid ownership token or staff login required.');
+
+  const activeQr = (reg.qr_tokens as { id: string; status: string; token_encrypted: string | null; pdf_storage_path: string | null }[] ?? [])
+    .find((q) => q.status === 'active');
+  if (!activeQr?.token_encrypted) throw Errors.badRequest('QR_REVOKED', 'No active QR credential exists for this registration.');
+
+  // R5: Return cached PDF from private Storage if already generated for this active QR token
+  const cachePath = activeQr.pdf_storage_path || `${reg.registration_id}/${activeQr.id}.pdf`;
+  if (activeQr.pdf_storage_path) {
+    const { data: cached } = await admin.storage.from(env.ID_CARDS_BUCKET).download(activeQr.pdf_storage_path);
+    if (cached) {
+      return { buffer: Buffer.from(await cached.arrayBuffer()), filename: `${reg.registration_id}.pdf` };
+    }
+  }
+
+  const qrSvg = await renderQrSvg(buildQrVerificationUrl(decryptQrToken(activeQr.token_encrypted)));
+  const { data: layoutRow } = await admin.from('system_settings').select('value').eq('key', 'id_card_layout').single();
+  const layout = (layoutRow?.value as CardLayoutConfig | undefined) ?? { preset: 'A6_4UP_A4', widthMm: 105, heightMm: 148 };
+
+  const pdfBuffer = await renderIdCardsPdf([{
+    registrationId: reg.registration_id,
+    fullName: reg.full_name,
+    schoolNameGu: (reg.schools as { name_gu?: string } | null)?.name_gu ?? reg.school_other_text ?? '',
+    schoolNameEn: (reg.schools as { name_en?: string } | null)?.name_en ?? reg.school_other_text ?? '',
+    lastStudyYear: reg.last_study_year,
+    qrSvg,
+    eventDay1: env.EVENT_DAY_1,
+    eventDay2: env.EVENT_DAY_2,
+    mobileVerified: Boolean(reg.mobile_verified),
+  }], layout, false);
+
+  // Best-effort cache write (never fails the PDF download if storage bucket isn't ready yet)
+  const { error: upErr } = await admin.storage.from(env.ID_CARDS_BUCKET).upload(cachePath, pdfBuffer, {
+    contentType: 'application/pdf',
+    upsert: true,
+  });
+  if (!upErr) {
+    await admin.from('qr_tokens').update({ pdf_storage_path: cachePath }).eq('id', activeQr.id);
+  }
+  return { buffer: pdfBuffer, filename: `${reg.registration_id}.pdf` };
+}
+
+export async function updateRegistration(
+  idOrCode: string,
+  patch: RegistrationUpdate,
+  staff: AuthStaff,
+  requestId: string,
+  ip?: string,
+) {
+  const admin = getSupabaseAdmin();
+  const existing = await getRegistrationByIdOrCode(idOrCode);
+
+  const updates: Record<string, unknown> = {};
+  if (patch.fullName !== undefined) {
+    updates.full_name = trimCollapseSpaces(patch.fullName);
+    updates.full_name_norm = normalizeNameForMatch(patch.fullName);
+  }
+  if (patch.mobile !== undefined) {
+    const p = normalizePhone(patch.mobile);
+    if (!p.e164) throw Errors.badRequest('INVALID_PHONE', 'Invalid mobile number');
+    updates.mobile_raw = p.raw;
+    updates.mobile_e164 = p.e164;
+  }
+  if (patch.schoolId !== undefined) updates.school_id = patch.schoolId;
+  if (patch.schoolOtherText !== undefined) updates.school_other_text = patch.schoolOtherText;
+  if (patch.lastStudyYear !== undefined) updates.last_study_year = patch.lastStudyYear;
+  if (patch.whatsapp !== undefined) {
+    const wp = patch.whatsapp ? normalizePhone(patch.whatsapp) : null;
+    updates.whatsapp_raw = patch.whatsapp;
+    updates.whatsapp_e164 = wp?.e164 ?? null;
+  }
+  if (patch.birthPlace !== undefined) updates.birth_place = patch.birthPlace;
+  if (patch.currentCity !== undefined) updates.current_city = patch.currentCity;
+  if (patch.currentAddress !== undefined) updates.current_address = patch.currentAddress;
+  if (patch.yearOfBirth !== undefined) updates.year_of_birth = patch.yearOfBirth;
+  if (patch.qualification !== undefined) updates.qualification = patch.qualification;
+  if (patch.occupation !== undefined) updates.occupation = patch.occupation;
+  if (patch.email !== undefined) updates.email = patch.email || null;
+  if (patch.additionalNote !== undefined) updates.additional_note = patch.additionalNote;
+
+  const { data: updated, error } = await admin
+    .from('event_registrations')
+    .update(updates)
+    .eq('id', existing.id)
+    .select('*')
+    .single();
+  if (error) throw error;
+
+  // Invalidate cached PDF so edits immediately appear on reprinted ID cards
+  await admin.from('qr_tokens').update({ pdf_storage_path: null }).eq('registration_id', existing.id).eq('status', 'active');
+
+  await admin.from('audit_logs').insert({
+    actor_id: staff.id,
+    actor_role: staff.role,
+    action: 'registration.update',
+    target_table: 'event_registrations',
+    target_id: String(existing.id),
+    reason: patch.reason ?? null,
+    before_data: { full_name: existing.full_name, mobile_e164: existing.mobile_e164, school_id: existing.school_id, last_study_year: existing.last_study_year },
+    after_data: updates,
+    request_id: requestId,
+    ip_hash: hashIp(ip),
+  });
+
+  await admin.from('sync_jobs').insert({
+    entity_type: 'event_registration',
+    entity_id: existing.id,
+    operation: 'upsert',
+    idempotency_key: `reg:${existing.id}:upd:${Date.now()}`,
+    status: 'pending',
+  });
+
+  return updated;
+}

@@ -1,0 +1,30 @@
+name: amrut_mahotsav_mobile
+description: "Amrut Mahotsav 2026 — Dedicated Flutter Android app for student registration, digital QR pass, volunteer counter operations & gate check-in."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.8.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  dio: ^5.8.0
+  flutter_secure_storage: ^9.2.4
+  shared_preferences: ^2.5.3
+  mobile_scanner: ^7.0.0
+  qr_flutter: ^4.1.0
+  connectivity_plus: ^6.1.4
+  path_provider: ^2.1.5
+  share_plus: ^11.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,207 @@
+import type { Request, Response, NextFunction } from 'express';
+import crypto from 'node:crypto';
+import { ZodError, type ZodTypeAny } from 'zod';
+import { AppError, Errors } from '../utils/errors.js';
+import { logger } from '../config/logger.js';
+import { getSupabaseAdmin } from '../config/supabase.js';
+import { env } from '../config/env.js';
+
+export type StaffRole = 'super_admin' | 'admin' | 'volunteer';
+
+export interface AuthStaff {
+  id: string;
+  email: string;
+  fullName: string;
+  role: StaffRole;
+  assignedCounterId: string | null;
+  permissions: Record<string, boolean>;
+}
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request {
+      staff?: AuthStaff;
+      requestId?: string;
+    }
+  }
+}
+
+export function attachRequestId(req: Request, res: Response, next: NextFunction): void {
+  const incoming = req.header('x-request-id');
+  const id = incoming && /^[A-Za-z0-9_-]{6,64}$/.test(incoming) ? incoming : `req_${crypto.randomUUID()}`;
+  req.requestId = id;
+  res.locals.requestId = id;
+  res.setHeader('x-request-id', id);
+  next();
+}
+
+export function validateBody<T extends ZodTypeAny>(schema: T) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      throw Errors.badRequest(
+        'VALIDATION_ERROR',
+        'Invalid request payload',
+        'દાખલ કરેલી માહિતી યોગ્ય નથી.',
+        parsed.error.flatten(),
+      );
+    }
+    req.body = parsed.data;
+    next();
+  };
+}
+
+function extractBearer(req: Request): string | null {
+  const hdr = req.header('authorization');
+  if (hdr?.toLowerCase().startsWith('bearer ')) return hdr.slice(7).trim();
+  const cookie = req.header('cookie');
+  if (cookie) {
+    const m = cookie.match(/(?:^|;\s*)am_access_token=([^;]+)/);
+    if (m) return decodeURIComponent(m[1]);
+  }
+  return null;
+}
+
+export async function optionalAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  const token = extractBearer(req);
+  if (!token || !env.isConfigured) return next();
+  try {
+    const admin = getSupabaseAdmin();
+    const { data, error } = await admin.auth.getUser(token);
+    if (!error && data.user) {
+      const { data: profile } = await admin
+        .from('profiles')
+        .select('id, email, full_name, role, status, assigned_counter_id, permissions')
+        .eq('id', data.user.id)
+        .single();
+      if (profile && profile.status === 'active') {
+        req.staff = {
+          id: profile.id,
+          email: profile.email,
+          fullName: profile.full_name,
+          role: profile.role as StaffRole,
+          assignedCounterId: profile.assigned_counter_id,
+          permissions: (profile.permissions as Record<string, boolean>) ?? {},
+        };
+      }
+    }
+  } catch {
+    // Public endpoints still work if token absent/expired; protected endpoints enforce requireAuth
+  }
+  next();
+}
+
+export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const token = extractBearer(req);
+  if (!token) throw Errors.unauthorized();
+  const admin = getSupabaseAdmin();
+  const { data, error } = await admin.auth.getUser(token);
+  if (error || !data.user) throw Errors.unauthorized('Invalid or expired session');
+
+  const { data: profile, error: pErr } = await admin
+    .from('profiles')
+    .select('id, email, full_name, role, status, assigned_counter_id, permissions')
+    .eq('id', data.user.id)
+    .single();
+  if (pErr || !profile || profile.status !== 'active') {
+    throw Errors.forbidden('Account is suspended or not authorized');
+  }
+
+  req.staff = {
+    id: profile.id,
+    email: profile.email,
+    fullName: profile.full_name,
+    role: profile.role as StaffRole,
+    assignedCounterId: profile.assigned_counter_id,
+    permissions: (profile.permissions as Record<string, boolean>) ?? {},
+  };
+  res.locals.actorId = profile.id;
+  next();
+}
+
+export function requireRole(...roles: StaffRole[]) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!req.staff) throw Errors.unauthorized();
+    if (!roles.includes(req.staff.role)) throw Errors.forbidden();
+    next();
+  };
+}
+
+export function requirePermission(permKey: string) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!req.staff) throw Errors.unauthorized();
+    if (req.staff.role === 'super_admin') return next();
+    if (req.staff.role === 'admin' && req.staff.permissions[permKey] !== false) return next();
+    throw Errors.forbidden(`Missing required permission: ${permKey}`);
+  };
+}
+
+/** Persistent PostgreSQL-backed rate limiter (R6 — works across multiple instances). */
+export function rateLimit(scope: string, maxRequests: number, windowSeconds: number) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    if (!env.isConfigured || env.NODE_ENV === 'test') return next();
+    try {
+      const ipKey = req.staff?.id ? `u:${req.staff.id}` : `ip:${crypto.createHash('sha256').update(`${env.IP_HASH_SALT}:${req.ip ?? 'x'}`).digest('hex').slice(0, 16)}`;
+      const bucket = `${scope}:${ipKey}`;
+      const { data, error } = await getSupabaseAdmin().rpc('check_rate_limit', {
+        p_bucket_key: bucket,
+        p_limit: maxRequests,
+        p_window_seconds: windowSeconds,
+      });
+      if (error) {
+        logger.warn({ err: error, scope }, 'Rate limit RPC failed; allowing request');
+        return next();
+      }
+      const row = Array.isArray(data) ? data[0] : data;
+      if (row && !row.allowed) {
+        res.setHeader('Retry-After', String(row.retry_after_seconds ?? windowSeconds));
+        throw Errors.rateLimited(Number(row.retry_after_seconds ?? windowSeconds));
+      }
+      next();
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      next();
+    }
+  };
+}
+
+export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction): void {
+  const requestId = String(res.locals.requestId ?? req.requestId ?? 'unknown');
+  if (err instanceof AppError) {
+    res.status(err.statusCode).json({
+      success: false,
+      error: {
+        code: err.code,
+        message: err.message,
+        ...(err.messageGu ? { messageGu: err.messageGu } : {}),
+        ...(err.details ? { details: err.details } : {}),
+      },
+      meta: { requestId },
+    });
+    return;
+  }
+  if (err instanceof ZodError) {
+    res.status(400).json({
+      success: false,
+      error: {
+        code: 'VALIDATION_ERROR',
+        message: 'Validation failed',
+        messageGu: 'દાખલ કરેલી માહિતી યોગ્ય નથી.',
+        details: err.flatten(),
+      },
+      meta: { requestId },
+    });
+    return;
+  }
+  logger.error({ err, requestId, path: req.path }, 'Unhandled server error');
+  res.status(500).json({
+    success: false,
+    error: {
+      code: 'INTERNAL_ERROR',
+      message: 'An unexpected error occurred',
+      messageGu: 'અણધારી ભૂલ આવી છે. કૃપા કરીને ફરી પ્રયાસ કરો.',
+    },
+    meta: { requestId },
+  });
+}

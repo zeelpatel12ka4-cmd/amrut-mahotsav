@@ -1,0 +1,25 @@
+services:
+  api:
+    build:
+      context: ./backend_express
+      dockerfile: Dockerfile
+    env_file:
+      - ./backend_express/.env
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+    ports:
+      - "4000:4000"
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./backend_express
+      dockerfile: Dockerfile
+    env_file:
+      - ./backend_express/.env
+    environment:
+      NODE_ENV: production
+      WORKER_ID: worker-prod-1
+    command: ["node", "dist/workers/sync-worker.js"]
+    restart: unless-stopped

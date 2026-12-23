@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+:root {
+  --maroon-950: #3d0b16;
+  --maroon-900: #5e1020;
+  --maroon-800: #6b1426;
+  --maroon-700: #861c32;
+  --gold-500: #c8962e;
+  --gold-300: #e7c268;
+  --gold-100: #f6ebd1;
+  --cream-50: #fffdf9;
+  --cream-100: #faf4ea;
+  --ink: #1f1417;
+  --muted: #6a5256;
+}
+
+body {
+  font-family: 'Noto Sans Gujarati', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  background-color: var(--cream-100);
+  color: var(--ink);
+  min-height: 100vh;
+}
+
+.heritage-gradient {
+  background: linear-gradient(155deg, #4b0d1b 0%, #6b1426 55%, #8a2035 100%);
+}

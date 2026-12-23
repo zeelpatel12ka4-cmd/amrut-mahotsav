@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The INTERNET permission is required for development/hot reload. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Cleartext HTTP enabled ONLY in debug builds for local LAN/emulator API testing. Release builds remain HTTPS-only. -->
+    <application android:usesCleartextTraffic="true"/>
+</manifest>

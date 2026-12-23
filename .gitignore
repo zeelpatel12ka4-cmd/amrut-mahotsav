@@ -1,0 +1,48 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+.admin-credentials.local
+*.pem
+*.key
+*.jks
+*.keystore
+key.properties
+
+# Dependencies & builds
+node_modules/
+dist/
+build/
+.next/
+out/
+coverage/
+playwright-report/
+test-results/
+
+# Flutter / Android
+mobile_flutter/.dart_tool/
+mobile_flutter/.flutter-plugins*
+mobile_flutter/.packages
+mobile_flutter/build/
+mobile_flutter/android/.gradle/
+mobile_flutter/android/app/debug/
+mobile_flutter/android/app/profile/
+mobile_flutter/android/app/release/
+*.apk
+*.aab
+
+# Raw PII spreadsheets & generated artifacts (NEVER commit real alumni PII!)
+*.xlsx
+*.xls
+*.csv
+!database/seeds/*.csv
+docs/reports/*.xlsx
+docs/reports/*.csv
+tmp/
+logs/
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
