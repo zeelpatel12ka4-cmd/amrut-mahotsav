@@ -13,7 +13,7 @@ ENV NODE_ENV=production
 RUN apt-get update && apt-get install -y --no-install-recommends \
       chromium \
       fonts-noto-core \
-      fonts-gujr-noto \
+      fonts-gujr \
       ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 ENV CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium
