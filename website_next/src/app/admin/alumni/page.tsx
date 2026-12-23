@@ -44,7 +44,7 @@ export default function AdminAlumniPage() {
         throw new Error(json.error?.message ?? 'Failed to load alumni directory');
       }
       setRows(json.data as AlumniRow[]);
-      setTotal(Number(json.meta?.total ?? 0));
+      setTotal(Number(json.meta?.pagination?.total ?? json.meta?.total ?? 0));
     } catch (e) {
       setMsg({ kind: 'err', text: e instanceof Error ? e.message : 'Failed to load alumni directory' });
     } finally {
