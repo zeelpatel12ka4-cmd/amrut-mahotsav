@@ -39,7 +39,7 @@ export default function HomePage() {
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 text-white px-7 py-3.5 text-base font-bold shadow-lg hover:bg-emerald-700 transition"
             >
               <CheckCircle2 className="w-5 h-5" />
-              Pre-registered? Mark Attendance
+              Pre-registered? Get QR Pass
             </Link>
             <Link
               href="/register"
@@ -62,7 +62,7 @@ export default function HomePage() {
       <section className="max-w-5xl mx-auto w-full px-5 -mt-8 pb-16 space-y-6">
         <div className="rounded-2xl bg-[#fff8e6] border border-[#dfb85d] p-5 shadow-sm text-[#4a2b0d] text-sm sm:text-base leading-relaxed flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <span>
-            Already in the alumni Excel list? Enter your mobile number on the Quick Attendance page to mark attendance &amp; get your QR pass in one tap. New alumni can register directly.
+            Already in the alumni Excel list? Enter your mobile number to get your official QR pass &amp; ID card PDF. Your attendance is marked when a volunteer scans your QR code or approves check-in at the gate.
           </span>
           <Link href="/attend" className="shrink-0 inline-flex items-center gap-1.5 font-bold text-[#6b1426] underline">
             <CheckCircle2 className="w-4 h-4" /> /attend →

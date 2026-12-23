@@ -1079,15 +1079,113 @@ v1Router.post(
       overrideYear?: number | null;
     };
     const activeDate = resolveEventDate(env.EVENT_DAY_1, env.EVENT_DAY_2, eventDate);
-    const scanMethod = req.staff ? 'volunteer_mobile_checkin' : 'self_mobile_checkin';
+    const isStaff = Boolean(req.staff);
+    const scanMethod = isStaff ? 'volunteer_mobile_checkin' : 'self_mobile_checkin';
     const actorRole = req.staff?.role ?? 'student_self';
 
     let regUuid = id;
     let regCode = '';
     let promoted = false;
     let qrUrl = '';
+    let attendanceMarked = false;
 
-    if (kind === 'preregistered') {
+    if (!isStaff) {
+      // Public self-service flow: ONLY issue/retrieve the official QR Pass.
+      // Attendance stays PENDING until a volunteer scans the QR or clicks Check In!
+      if (kind === 'preregistered') {
+        const { data: existingPromoted } = await admin
+          .from('event_registrations')
+          .select('id, registration_id')
+          .eq('matched_alumni_id', id)
+          .neq('status', 'deactivated')
+          .order('created_at', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+
+        if (existingPromoted) {
+          regUuid = String(existingPromoted.id);
+          regCode = String(existingPromoted.registration_id);
+        } else {
+          const { data: alum } = await admin
+            .from('alumni_master')
+            .select('*')
+            .eq('id', id)
+            .maybeSingle();
+          if (!alum) throw Errors.notFound('Pre-registered record not found');
+
+          const opaqueToken = generateOpaqueQrToken();
+          const prefix = String(cfg.registrationPrefix ?? env.REGISTRATION_ID_PREFIX);
+          const resolvedSchoolId = overrideSchoolId ?? (alum.school_id as string | null) ?? null;
+          const resolvedSchoolOther = resolvedSchoolId
+            ? null
+            : (String(alum.school_raw ?? '').trim() || 'Not specified (Pre-registered)');
+
+          const { data: rpcRes, error } = await admin.rpc('create_event_registration', {
+            p_full_name: String(alum.full_name_raw),
+            p_full_name_norm: String(alum.full_name_norm),
+            p_mobile_raw: String(alum.mobile_raw ?? ''),
+            p_mobile_e164: String(alum.mobile_e164 ?? alum.mobile_raw ?? ''),
+            p_mobile_verified: false,
+            p_whatsapp_raw: (alum.whatsapp_raw as string | null) ?? null,
+            p_whatsapp_e164: (alum.whatsapp_e164 as string | null) ?? null,
+            p_school_id: resolvedSchoolId,
+            p_school_other_text: resolvedSchoolOther,
+            p_last_study_year: overrideYear ?? (alum.last_study_year_num as number | null) ?? null,
+            p_birth_place: (alum.birth_place_raw as string | null) ?? null,
+            p_current_city: (alum.current_city_raw as string | null) ?? null,
+            p_current_address: (alum.current_address_raw as string | null) ?? null,
+            p_year_of_birth: (alum.year_of_birth_num as number | null) ?? null,
+            p_qualification: (alum.qualification_raw as string | null) ?? null,
+            p_occupation: (alum.occupation_raw as string | null) ?? null,
+            p_email: (alum.email_raw as string | null) ?? null,
+            p_additional_note: (alum.additional_note_raw as string | null) ?? null,
+            p_source: 'alumni_preregistered',
+            p_idempotency_key: `promote:${id}`,
+            p_token_hash: hashQrToken(opaqueToken),
+            p_token_encrypted: encryptQrToken(opaqueToken),
+            p_prefix: prefix,
+            p_counter_id: null,
+            p_created_by: null,
+            p_actor_role: actorRole,
+            p_matched_alumni_id: id,
+            p_request_id: req.requestId,
+            p_ip_hash: hashIp(req.ip),
+            p_duplicate_candidates: [],
+            p_duplicate_review_status: 'new',
+            p_initial_status: 'confirmed',
+          });
+
+          if (error) {
+            if (error.code === '23505') {
+              const { data: winner } = await admin
+                .from('event_registrations')
+                .select('id, registration_id')
+                .eq('matched_alumni_id', id)
+                .neq('status', 'deactivated')
+                .limit(1)
+                .single();
+              if (!winner) throw error;
+              regUuid = String(winner.id);
+              regCode = String(winner.registration_id);
+            } else {
+              throw error;
+            }
+          } else {
+            regUuid = String(rpcRes.id);
+            regCode = String(rpcRes.registration_id);
+            promoted = !Boolean(rpcRes.replayed);
+            if (promoted) qrUrl = buildQrVerificationUrl(opaqueToken);
+          }
+        }
+      } else {
+        const existingReg = await getRegistrationByIdOrCode(id);
+        if (existingReg.status === 'deactivated') {
+          throw Errors.forbidden('Registration is deactivated');
+        }
+        regCode = String(existingReg.registration_id);
+      }
+    } else if (kind === 'preregistered') {
+      // Authenticated Volunteer/Admin: promote AND mark attendance immediately in 1 click
       const opaqueToken = generateOpaqueQrToken();
       const prefix = String(cfg.registrationPrefix ?? env.REGISTRATION_ID_PREFIX);
       const { data: rpcRes, error } = await admin.rpc('promote_and_check_in_alumni', {
@@ -1119,7 +1217,9 @@ v1Router.post(
       regCode = String(rpcRes.registration_id);
       promoted = Boolean(rpcRes.promoted);
       qrUrl = promoted ? buildQrVerificationUrl(opaqueToken) : '';
+      attendanceMarked = true;
     } else {
+      // Authenticated Volunteer/Admin: mark existing registration checked in
       const { data: rpcRes, error } = await admin.rpc('record_check_in', {
         p_registration_uuid: id,
         p_event_date: activeDate,
@@ -1143,15 +1243,19 @@ v1Router.post(
         );
       }
       regCode = String(rpcRes.registration_id);
+      attendanceMarked = true;
     }
 
-    // Fetch active QR + full name for confirmation pass
+    // Fetch active QR + full name + real attendance state for confirmation pass
     const reg = await getRegistrationByIdOrCode(regUuid);
     if (!qrUrl) {
       const activeQr = ((reg.qr_tokens as { status: string; token_encrypted: string | null }[]) ?? [])
         .find((q) => q.status === 'active');
       if (activeQr?.token_encrypted) qrUrl = buildQrVerificationUrl(decryptQrToken(activeQr.token_encrypted));
     }
+    const atts = (reg.attendance as { event_date: string; status: string }[]) ?? [];
+    const day1CheckedIn = atts.some((a) => a.event_date === env.EVENT_DAY_1 && a.status === 'checked_in');
+    const day2CheckedIn = atts.some((a) => a.event_date === env.EVENT_DAY_2 && a.status === 'checked_in');
 
     // Lazy import to avoid circularity
     const { signCapabilityToken } = await import('../../utils/qr-crypto.js');
@@ -1163,9 +1267,12 @@ v1Router.post(
       lastStudyYear: reg.last_study_year as number | null,
       eventDate: activeDate,
       promoted,
+      attendanceMarked,
+      day1CheckedIn,
+      day2CheckedIn,
       qrPayloadUrl: qrUrl,
       capabilityToken: signCapabilityToken(regUuid),
-    }, 201);
+    }, isStaff ? 201 : 200);
   },
 );
 

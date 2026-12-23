@@ -50,6 +50,9 @@ interface ConfirmedPass {
   lastStudyYear: number | null;
   eventDate: string;
   promoted: boolean;
+  attendanceMarked?: boolean;
+  day1CheckedIn?: boolean;
+  day2CheckedIn?: boolean;
   qrPayloadUrl: string;
   capabilityToken: string;
 }
@@ -152,9 +155,9 @@ export default function QuickAttendPage() {
                 kind: 'registered',
                 id: res.id,
                 registrationId: res.registrationId,
-                alreadyCheckedInToday: true,
-                day1CheckedIn: activeDate === (config?.day1Date ?? '2026-12-26') ? true : row.day1CheckedIn,
-                day2CheckedIn: activeDate === (config?.day2Date ?? '2026-12-27') ? true : row.day2CheckedIn,
+                alreadyCheckedInToday: res.attendanceMarked ? true : row.alreadyCheckedInToday,
+                day1CheckedIn: Boolean(res.day1CheckedIn ?? row.day1CheckedIn),
+                day2CheckedIn: Boolean(res.day2CheckedIn ?? row.day2CheckedIn),
               }
             : row,
         ),
@@ -188,12 +191,12 @@ export default function QuickAttendPage() {
             {isGu ? '૨૬ અને ૨૭ ડિસેમ્બર ૨૦૨૬' : '26 & 27 December 2026'}
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold">
-            {isGu ? 'પૂર્વ-નોંધાયેલ હાજરી (મોબાઇલ નંબર દ્વારા)' : 'Quick Attendance by Mobile'}
+            {isGu ? 'પૂર્વ-નોંધાયેલ QR પાસ મેળવો (મોબાઇલ નંબર દ્વારા)' : 'Get Your QR Pass by Mobile'}
           </h1>
           <p className="mt-2 text-sm text-[#f6ebd1]">
             {isGu
-              ? 'તમારો મોબાઇલ નંબર દાખલ કરો, તમારું નામ પસંદ કરો અને એક ક્લિકમાં હાજરી તથા QR પાસ મેળવો.'
-              : 'Enter your registered mobile number, select your name, and mark attendance with your instant QR pass.'}
+              ? 'તમારો મોબાઇલ નંબર દાખલ કરી QR પાસ અને ID કાર્ડ PDF મેળવો. સ્થળ પર સ્વયંસેવક QR સ્કેન કરશે અથવા કાઉન્ટર પર મંજૂરી આપશે ત્યારે તમારી હાજરી નોંધાશે.'
+              : 'Enter your registered mobile number to get your official QR pass & ID card PDF. Your attendance is marked when a volunteer scans your QR code or approves check-in at the gate.'}
           </p>
         </div>
       </header>
@@ -219,10 +222,12 @@ export default function QuickAttendPage() {
             </Link>
           </div>
         ) : confirmed ? (
-          <div className="bg-white rounded-3xl border-2 border-emerald-500 p-6 shadow-lg text-center space-y-4">
-            <div className="inline-flex items-center gap-2 rounded-full bg-emerald-100 text-emerald-900 px-4 py-1.5 text-sm font-bold">
+          <div className={`bg-white rounded-3xl border-2 p-6 shadow-lg text-center space-y-4 ${confirmed.attendanceMarked ? 'border-emerald-500' : 'border-[#c8962e]'}`}>
+            <div className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-bold ${confirmed.attendanceMarked ? 'bg-emerald-100 text-emerald-900' : 'bg-[#fff3d1] text-[#6b1426]'}`}>
               <CheckCircle2 className="w-5 h-5" />
-              {isGu ? 'હાજરી સફળતાપૂર્વક નોંધાઈ!' : 'Attendance Marked Successfully!'}
+              {confirmed.attendanceMarked
+                ? (isGu ? 'હાજરી સફળતાપૂર્વક નોંધાઈ!' : 'Attendance Marked Successfully!')
+                : (isGu ? 'QR પાસ તૈયાર છે — હાજરી બાકી છે' : 'QR Pass Ready — Attendance Pending')}
             </div>
             <div className="font-mono text-lg font-bold text-[#6b1426] bg-[#f6ebd1] border border-[#e7c268] inline-block px-4 py-1 rounded-xl">
               {confirmed.registrationId}
@@ -230,13 +235,21 @@ export default function QuickAttendPage() {
             <div>
               <div className="text-2xl font-bold text-[#3d0b16]">{confirmed.fullName}</div>
               <div className="text-sm text-[#6a5256] mt-0.5">
-                {confirmed.schoolNameGu || '—'} • {isGu ? 'વર્ષ' : 'Batch'} {confirmed.lastStudyYear ?? '—'} • {confirmed.eventDate}
+                {confirmed.schoolNameGu || '—'} • {isGu ? 'વર્ષ' : 'Batch'} {confirmed.lastStudyYear ?? '—'}
+              </div>
+              <div className="mt-2 flex justify-center gap-2 text-[11px]">
+                <span className={`px-2.5 py-1 rounded-full font-semibold ${confirmed.day1CheckedIn ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
+                  {isGu ? 'દિવસ ૧' : 'Day 1'}: {confirmed.day1CheckedIn ? (isGu ? 'હાજર ✓' : 'Checked In ✓') : (isGu ? 'બાકી' : 'Pending')}
+                </span>
+                <span className={`px-2.5 py-1 rounded-full font-semibold ${confirmed.day2CheckedIn ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
+                  {isGu ? 'દિવસ ૨' : 'Day 2'}: {confirmed.day2CheckedIn ? (isGu ? 'હાજર ✓' : 'Checked In ✓') : (isGu ? 'બાકી' : 'Pending')}
+                </span>
               </div>
               {confirmed.promoted && (
-                <div className="mt-1 text-xs font-medium text-emerald-800">
+                <div className="mt-2 text-xs font-medium text-[#6b1426]">
                   {isGu
                     ? 'તમારી પૂર્વ-નોંધણી સત્તાવાર ઇવેન્ટ પાસમાં રૂપાંતરિત થઈ ગઈ છે.'
-                    : 'Your pre-registered Excel record has been promoted to an official event pass.'}
+                    : 'Your pre-registered Excel record has been converted into an official event pass.'}
                 </div>
               )}
             </div>
@@ -251,9 +264,13 @@ export default function QuickAttendPage() {
             )}
 
             <p className="text-xs text-[#6a5256]">
-              {isGu
-                ? 'આ QR પાસ ૨૬ અને ૨૭ ડિસેમ્બર બંને દિવસ માન્ય છે.'
-                : 'Save this pass — your QR code is valid on both 26 & 27 December 2026.'}
+              {confirmed.attendanceMarked
+                ? (isGu
+                    ? 'આ QR પાસ ૨૬ અને ૨૭ ડિસેમ્બર બંને દિવસ માન્ય છે.'
+                    : 'Save this pass — your QR code is valid on both 26 & 27 December 2026.')
+                : (isGu
+                    ? 'હાજરી નોંધાવવા માટે આ QR કોડ સ્થળ પરના સ્વયંસેવકને બતાવો (સ્કેન અથવા કાઉન્ટર મંજૂરી).'
+                    : 'Show this QR code to a volunteer at the venue gate to mark your attendance (scan or counter approval).')}
             </p>
 
             <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
@@ -416,16 +433,16 @@ export default function QuickAttendPage() {
 
                     <button
                       type="button"
-                      disabled={m.alreadyCheckedInToday || confirmingId === m.id}
+                      disabled={confirmingId === m.id}
                       onClick={() => void handleConfirm(m)}
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-700 text-white py-3 text-sm font-bold hover:bg-emerald-800 disabled:bg-amber-600 disabled:cursor-not-allowed transition"
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#6b1426] text-white py-3 text-sm font-bold hover:bg-[#5e1020] disabled:opacity-60 transition"
                     >
                       <CheckCircle2 className="w-4 h-4" />
-                      {m.alreadyCheckedInToday
-                        ? (isGu ? `આજે પહેલેથી હાજરી નોંધાઈ ગઈ છે (${activeDate})` : `Already Checked In (${activeDate})`)
-                        : confirmingId === m.id
-                          ? (isGu ? 'નોંધાઈ રહ્યું છે...' : 'Marking attendance...')
-                          : (isGu ? `મારી હાજરી નોંધો (${activeDate})` : `Confirm & Mark Attendance (${activeDate})`)}
+                      {confirmingId === m.id
+                        ? (isGu ? 'પાસ તૈયાર થઈ રહ્યો છે...' : 'Generating pass...')
+                        : m.alreadyCheckedInToday
+                          ? (isGu ? 'QR પાસ ફરી જુઓ (આજે હાજર ✓)' : 'View QR Pass (Checked In ✓)')
+                          : (isGu ? 'મારો QR પાસ મેળવો' : 'Get My QR Pass')}
                     </button>
                   </div>
                 ))}
