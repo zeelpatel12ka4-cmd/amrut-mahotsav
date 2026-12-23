@@ -122,9 +122,9 @@ class OnboardingScreen extends StatelessWidget {
                       height: 56,
                       child: FilledButton.icon(
                         style: FilledButton.styleFrom(backgroundColor: Colors.green.shade700, foregroundColor: Colors.white),
-                        onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => QuickMobileCheckInScreen(locale: locale, api: api))),
-                        icon: const Icon(Icons.check_circle),
-                        label: Text(locale.tr('પૂર્વ-નોંધાયેલ હાજરી (મોબાઇલ)', 'Quick Attendance by Mobile'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => QuickMobileCheckInScreen(locale: locale, api: api, isVolunteerMode: false))),
+                        icon: const Icon(Icons.qr_code_2),
+                        label: Text(locale.tr('પૂર્વ-નોંધાયેલ QR પાસ મેળવો', 'Get QR Pass by Mobile'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -259,7 +259,7 @@ class VolunteerHomeScreen extends StatelessWidget {
                 Text('${s?.fullName ?? ''} (${s?.role ?? ''})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: kMaroon)),
                 const SizedBox(height: 20),
                 _bigButton(Icons.phone_android, l.tr('મોબાઇલ નંબરથી હાજરી (Excel)', 'Quick Mobile Check-in'), Colors.teal.shade700, () {
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => QuickMobileCheckInScreen(locale: l, api: api)));
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => QuickMobileCheckInScreen(locale: l, api: api, isVolunteerMode: true)));
                 }),
                 const SizedBox(height: 14),
                 _bigButton(Icons.qr_code_scanner, l.tr('QR સ્કેન / ચેક-ઇન', 'Scan QR / Check-in'), Colors.green.shade700, () {

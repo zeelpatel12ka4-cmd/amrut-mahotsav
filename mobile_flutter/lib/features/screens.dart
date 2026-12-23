@@ -24,6 +24,7 @@ class DigitalPassView extends StatelessWidget {
   final String qrPayloadUrl;
   final String? capabilityToken;
   final bool mobileVerified;
+  final bool attendancePending;
 
   const DigitalPassView({
     super.key,
@@ -35,6 +36,7 @@ class DigitalPassView extends StatelessWidget {
     required this.qrPayloadUrl,
     this.capabilityToken,
     this.mobileVerified = false,
+    this.attendancePending = false,
   });
 
   Future<void> _sharePdf(BuildContext context) async {
@@ -90,6 +92,18 @@ class DigitalPassView extends StatelessWidget {
                   child: QrImageView(data: qrPayloadUrl, version: QrVersions.auto, size: 220),
                 ),
                 const SizedBox(height: 12),
+                if (attendancePending) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(color: const Color(0xFFFFF3D1), borderRadius: BorderRadius.circular(18), border: Border.all(color: kGold)),
+                    child: Text(
+                      locale.tr('હાજરી બાકી છે — ગેટ પર સ્વયંસેવકને બતાવો', 'Attendance Pending — Show to volunteer at gate'),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: kMaroon),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Text(
                   locale.tr('૨૬ અને ૨૭ ડિસેમ્બર બંને દિવસ માન્ય', 'Valid on both 26 & 27 Dec 2026'),
                   style: const TextStyle(fontSize: 13, color: Colors.black54),
@@ -613,12 +627,20 @@ class _QrCheckInScreenState extends State<QrCheckInScreen> {
   }
 }
 
-/// Pre-registered alumni Quick Mobile Check-in (handles shared family phones safely).
+/// Pre-registered alumni Quick Mobile Lookup:
+/// - Student mode (unauthenticated): issues/views QR pass only (attendance stays PENDING until volunteer approves).
+/// - Volunteer mode (authenticated staff): approves check-in immediately in 1 tap.
 class QuickMobileCheckInScreen extends StatefulWidget {
   final AppLocaleController locale;
   final ApiClient api;
+  final bool isVolunteerMode;
 
-  const QuickMobileCheckInScreen({super.key, required this.locale, required this.api});
+  const QuickMobileCheckInScreen({
+    super.key,
+    required this.locale,
+    required this.api,
+    this.isVolunteerMode = false,
+  });
 
   @override
   State<QuickMobileCheckInScreen> createState() => _QuickMobileCheckInScreenState();
@@ -670,6 +692,7 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
         'id': id,
         if (_activeDate.isNotEmpty) 'eventDate': _activeDate,
       }) as Map;
+      final marked = res['attendanceMarked'] == true;
       HapticFeedback.mediumImpact();
       if (!mounted) return;
       setState(() {
@@ -680,7 +703,7 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
               'kind': 'registered',
               'id': res['id'],
               'registrationId': res['registrationId'],
-              'alreadyCheckedInToday': true,
+              'alreadyCheckedInToday': marked ? true : row['alreadyCheckedInToday'],
             };
           }
           return row;
@@ -698,6 +721,7 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
             qrPayloadUrl: (res['qrPayloadUrl'] ?? '').toString(),
             capabilityToken: res['capabilityToken']?.toString(),
             mobileVerified: false,
+            attendancePending: !marked && res['day1CheckedIn'] != true && res['day2CheckedIn'] != true,
           ),
         ),
       );
@@ -719,7 +743,11 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
       appBar: AppBar(
         backgroundColor: kMaroon,
         foregroundColor: Colors.white,
-        title: Text(l.tr('મોબાઇલ દ્વારા હાજરી', 'Quick Mobile Check-in')),
+        title: Text(
+          widget.isVolunteerMode
+              ? l.tr('સ્વયંસેવક ચેક-ઇન (મોબાઇલ)', 'Volunteer Mobile Check-in')
+              : l.tr('મોબાઇલથી QR પાસ મેળવો', 'Get QR Pass by Mobile'),
+        ),
       ),
       body: Column(
         children: [
@@ -729,10 +757,15 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
               padding: const EdgeInsets.all(16),
               children: [
                 Text(
-                  l.tr(
-                    'પૂર્વ-નોંધાયેલ ભૂતપૂર્વ વિદ્યાર્થીઓ માટે: મોબાઇલ નંબર દાખલ કરી એક ટેપમાં હાજરી નોંધો.',
-                    'For pre-registered alumni: enter mobile number to find your name and mark attendance in one tap.',
-                  ),
+                  widget.isVolunteerMode
+                      ? l.tr(
+                          'પૂર્વ-નોંધાયેલ ભૂતપૂર્વ વિદ્યાર્થીઓ માટે: મોબાઇલ નંબર દાખલ કરી હાજરી મંજૂર કરો.',
+                          'For pre-registered alumni: search by mobile and approve check-in at the counter.',
+                        )
+                      : l.tr(
+                          'પૂર્વ-નોંધાયેલ ભૂતપૂર્વ વિદ્યાર્થીઓ માટે: મોબાઇલ નંબર દાખલ કરી QR પાસ મેળવો. સ્વયંસેવક સ્કેન કરશે ત્યારે હાજરી નોંધાશે.',
+                          'Enter your mobile number to get your QR pass. Attendance is marked when a volunteer scans or approves at the gate.',
+                        ),
                   style: const TextStyle(fontSize: 13, color: Colors.black87),
                 ),
                 const SizedBox(height: 12),
@@ -845,15 +878,25 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
                             width: double.infinity,
                             height: 46,
                             child: FilledButton.icon(
-                              style: FilledButton.styleFrom(backgroundColor: already ? Colors.amber.shade800 : Colors.green.shade700),
-                              onPressed: (already || isBusy || !_isOnline) ? null : () => _confirm(m),
-                              icon: const Icon(Icons.check_circle_outline),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: widget.isVolunteerMode
+                                    ? (already ? Colors.amber.shade800 : Colors.green.shade700)
+                                    : kMaroon,
+                              ),
+                              onPressed: ((widget.isVolunteerMode && already) || isBusy || !_isOnline) ? null : () => _confirm(m),
+                              icon: Icon(widget.isVolunteerMode ? Icons.check_circle_outline : Icons.qr_code_2),
                               label: Text(
-                                already
-                                    ? l.tr('આજે હાજરી નોંધાઈ ગઈ છે', 'Already Checked In')
-                                    : isBusy
+                                widget.isVolunteerMode
+                                    ? (already
+                                        ? l.tr('આજે હાજરી નોંધાઈ ગઈ છે', 'Already Checked In')
+                                        : isBusy
+                                            ? '...'
+                                            : l.tr('હાજરી મંજૂર કરો ($_activeDate)', 'Approve Check-in ($_activeDate)'))
+                                    : (isBusy
                                         ? '...'
-                                        : l.tr('હાજરી નોંધો ($_activeDate)', 'Mark Attendance ($_activeDate)'),
+                                        : already
+                                            ? l.tr('QR પાસ જુઓ (હાજર ✓)', 'View QR Pass (Checked In ✓)')
+                                            : l.tr('મારો QR પાસ મેળવો', 'Get My QR Pass')),
                               ),
                             ),
                           ),

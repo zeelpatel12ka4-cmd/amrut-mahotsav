@@ -30,7 +30,7 @@ void main() {
     await tester.tap(find.text('English'));
     await tester.pumpAndSettle();
     expect(find.text('Amrut Mahotsav 2026'), findsOneWidget);
-    expect(find.text('Quick Attendance by Mobile'), findsOneWidget);
+    expect(find.text('Get QR Pass by Mobile'), findsOneWidget);
     expect(find.text('Student Registration'), findsOneWidget);
   });
 
