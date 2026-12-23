@@ -60,15 +60,6 @@ export default function HomePage() {
       </header>
 
       <section className="max-w-5xl mx-auto w-full px-5 -mt-8 pb-16 space-y-6">
-        <div className="rounded-2xl bg-[#fff8e6] border border-[#dfb85d] p-5 shadow-sm text-[#4a2b0d] text-sm sm:text-base leading-relaxed flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <span>
-            Already in the alumni Excel list? Enter your mobile number to get your official QR pass &amp; ID card PDF. Your attendance is marked when a volunteer scans your QR code or approves check-in at the gate.
-          </span>
-          <Link href="/attend" className="shrink-0 inline-flex items-center gap-1.5 font-bold text-[#6b1426] underline">
-            <CheckCircle2 className="w-4 h-4" /> /attend →
-          </Link>
-        </div>
-
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="rounded-2xl bg-white p-6 border border-[#eadbc1] shadow-sm">
             <UserPlus className="w-6 h-6 text-[#6b1426] mb-3" />
