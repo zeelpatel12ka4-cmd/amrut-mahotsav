@@ -136,6 +136,7 @@ export default function QuickAttendPage() {
         body: JSON.stringify({
           kind: m.kind,
           id: m.id,
+          mode: 'pass_only',
           eventDate: activeDate || undefined,
           overrideSchoolId: overrideSchool[m.id] || null,
           overrideYear: parsedYear ?? null,

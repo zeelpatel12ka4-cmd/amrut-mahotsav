@@ -474,13 +474,19 @@ class _QrCheckInScreenState extends State<QrCheckInScreen> {
   final _manualCtrl = TextEditingController();
   bool _isOnline = true;
   bool _resolving = false;
+  String _resolveMethod = 'qr_flutter';
   Map<String, dynamic>? _resolved;
   String? _statusMsg;
   Color _statusColor = Colors.transparent;
 
   Future<void> _resolve({String? qrToken, String? regId}) async {
     if (_resolving || !_isOnline) return;
-    setState(() { _resolving = true; _statusMsg = null; _resolved = null; });
+    setState(() {
+      _resolving = true;
+      _statusMsg = null;
+      _resolved = null;
+      _resolveMethod = qrToken != null ? 'qr_flutter' : 'manual_flutter';
+    });
     try {
       final data = await widget.api.post('/check-ins/resolve', {
         if (qrToken != null) 'qrToken': qrToken,
@@ -578,11 +584,13 @@ class _QrCheckInScreenState extends State<QrCheckInScreen> {
                                 style: FilledButton.styleFrom(
                                   backgroundColor: _resolved!['alreadyCheckedInToday'] == true ? Colors.amber.shade800 : Colors.green.shade700,
                                 ),
-                                onPressed: (!_isOnline || _resolved!['alreadyCheckedInToday'] == true) ? null : () => _checkIn('qr_flutter'),
+                                onPressed: (!_isOnline || _resolved!['alreadyCheckedInToday'] == true) ? null : () => _checkIn(_resolveMethod),
                                 child: Text(
                                   _resolved!['alreadyCheckedInToday'] == true
                                       ? l.tr('આજે પહેલેથી હાજરી નોંધાઈ ગઈ છે', 'Already Checked In Today')
-                                      : l.tr('હાજરી નોંધો (Confirm)', 'Confirm Check-in'),
+                                      : _resolveMethod == 'manual_flutter'
+                                          ? l.tr('મેન્યુઅલ હાજરી મંજૂર કરો', 'Confirm Manual Check-in')
+                                          : l.tr('હાજરી નોંધો (Confirm)', 'Confirm Check-in'),
                                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                                 ),
                               ),
@@ -603,6 +611,7 @@ class _QrCheckInScreenState extends State<QrCheckInScreen> {
                   child: TextField(
                     controller: _manualCtrl,
                     decoration: InputDecoration(
+                      labelText: l.tr('મેન્યુઅલ ચેક-ઇન (AM26-...)', 'Manual Check-in ID'),
                       hintText: 'AM26-000001',
                       isDense: true,
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
@@ -690,6 +699,7 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
       final res = await widget.api.post('/quick-checkin/confirm', {
         'kind': m['kind'],
         'id': id,
+        'mode': widget.isVolunteerMode ? 'check_in' : 'pass_only',
         if (_activeDate.isNotEmpty) 'eventDate': _activeDate,
       }) as Map;
       final marked = res['attendanceMarked'] == true;

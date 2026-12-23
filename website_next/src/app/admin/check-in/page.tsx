@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { CheckCircle2, AlertTriangle, XCircle, Search, Phone, QrCode, Users } from 'lucide-react';
 import { apiRequest, ApiError } from '@/lib/api';
 import { WebQrScanner } from '@/components/WebQrScanner';
@@ -43,6 +44,8 @@ export default function AdminCheckInBackupPage() {
   const [scanActive, setScanActive] = useState(true);
   const [manualQuery, setManualQuery] = useState('');
   const [resolved, setResolved] = useState<ResolvedPass | null>(null);
+  const [resolvedSource, setResolvedSource] = useState<'qr' | 'manual'>('qr');
+  const [selectedDate, setSelectedDate] = useState<string>('2026-12-26');
 
   // Quick mobile state
   const [mobileQuery, setMobileQuery] = useState('');
@@ -81,7 +84,7 @@ export default function AdminCheckInBackupPage() {
         '/quick-checkin/confirm',
         {
           method: 'POST',
-          body: JSON.stringify({ kind: m.kind, id: m.id, eventDate: activeEventDate || undefined }),
+          body: JSON.stringify({ kind: m.kind, id: m.id, mode: 'check_in', eventDate: activeEventDate || undefined }),
         },
       );
       setFeedback({
@@ -106,7 +109,7 @@ export default function AdminCheckInBackupPage() {
     }
   };
 
-  const resolvePass = async (payload: { qrToken?: string; registrationId?: string }) => {
+  const resolvePass = async (payload: { qrToken?: string; registrationId?: string }, src: 'qr' | 'manual') => {
     setFeedback(null);
     setResolved(null);
     try {
@@ -115,6 +118,8 @@ export default function AdminCheckInBackupPage() {
         body: JSON.stringify(payload),
       });
       setResolved(data);
+      setResolvedSource(src);
+      setSelectedDate(data.activeEventDate);
       setScanActive(false);
     } catch (e) {
       setFeedback({ kind: 'error', text: e instanceof ApiError ? `${e.messageGu ?? ''} ${e.message}` : 'Resolve failed' });
@@ -128,15 +133,15 @@ export default function AdminCheckInBackupPage() {
         method: 'POST',
         body: JSON.stringify({
           registrationUuid: resolved.registrationUuid,
-          eventDate: resolved.activeEventDate,
+          eventDate: selectedDate || resolved.activeEventDate,
           method,
         }),
       });
-      setFeedback({ kind: 'success', text: `Checked in ${resolved.fullName} (${resolved.registrationId}) for ${resolved.activeEventDate}!` });
+      setFeedback({ kind: 'success', text: `Checked in ${resolved.fullName} (${resolved.registrationId}) for ${selectedDate || resolved.activeEventDate}!` });
       setResolved(null);
     } catch (e) {
       if (e instanceof ApiError && e.code === 'ALREADY_CHECKED_IN') {
-        setFeedback({ kind: 'warn', text: `${e.messageGu ?? ''} Already checked in today.` });
+        setFeedback({ kind: 'warn', text: `${e.messageGu ?? ''} Already checked in for ${selectedDate}.` });
       } else {
         setFeedback({ kind: 'error', text: e instanceof Error ? e.message : 'Check-in failed' });
       }
@@ -254,50 +259,71 @@ export default function AdminCheckInBackupPage() {
                 {scanActive ? 'Pause Camera' : 'Resume Camera'}
               </button>
             </div>
-            <WebQrScanner active={scanActive} onDecoded={(txt) => void resolvePass({ qrToken: txt })} />
+            <WebQrScanner active={scanActive} onDecoded={(txt) => void resolvePass({ qrToken: txt }, 'qr')} />
 
-            <form
-              onSubmit={(e) => { e.preventDefault(); if (manualQuery.trim()) void resolvePass({ registrationId: manualQuery.trim() }); }}
-              className="flex gap-2 pt-2 border-t border-[#f0e5d2]"
+        <form
+          onSubmit={(e) => { e.preventDefault(); if (manualQuery.trim()) void resolvePass({ registrationId: manualQuery.trim() }, 'manual'); }}
+          className="flex gap-2 pt-2 border-t border-[#f0e5d2]"
+        >
+          <input
+            value={manualQuery}
+            onChange={(e) => setManualQuery(e.target.value)}
+            placeholder="Manual Check-in ID: AM26-000001"
+            className="flex-1 rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm"
+          />
+          <button type="submit" className="inline-flex items-center gap-1 rounded-xl bg-[#6b1426] text-white px-4 py-2 text-sm font-semibold">
+            <Search className="w-4 h-4" /> Manual Lookup
+          </button>
+        </form>
+      </div>
+
+      {resolved && (
+        <div className="bg-white rounded-2xl border-2 border-[#c8962e] p-5 shadow-md space-y-3">
+          <div className="flex justify-between items-center gap-2">
+            <span className="font-mono text-sm font-bold text-[#6b1426] bg-[#f6ebd1] px-3 py-1 rounded-lg">{resolved.registrationId}</span>
+            <select
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              className="rounded-lg border border-[#d6c5a9] px-2.5 py-1 text-xs font-semibold bg-white"
             >
-              <input
-                value={manualQuery}
-                onChange={(e) => setManualQuery(e.target.value)}
-                placeholder="Manual lookup: AM26-000001"
-                className="flex-1 rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm"
-              />
-              <button type="submit" className="inline-flex items-center gap-1 rounded-xl bg-[#6b1426] text-white px-4 py-2 text-sm font-semibold">
-                <Search className="w-4 h-4" /> Lookup
-              </button>
-            </form>
+              <option value="2026-12-26">Day 1 (2026-12-26)</option>
+              <option value="2026-12-27">Day 2 (2026-12-27)</option>
+            </select>
           </div>
-
-          {resolved && (
-            <div className="bg-white rounded-2xl border-2 border-[#c8962e] p-5 shadow-md space-y-3">
-              <div className="flex justify-between items-center">
-                <span className="font-mono text-sm font-bold text-[#6b1426] bg-[#f6ebd1] px-3 py-1 rounded-lg">{resolved.registrationId}</span>
-                <span className="text-xs font-semibold">Event Day: {resolved.activeEventDate}</span>
-              </div>
-              <div className="text-xl font-bold">{resolved.fullName}</div>
-              <div className="text-sm text-[#6a5256]">{resolved.schoolNameGu} • Batch {resolved.lastStudyYear ?? '—'}</div>
-              <div className="flex gap-2 text-xs">
-                <span className={`px-2.5 py-1 rounded-full ${resolved.day1CheckedIn ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
-                  Day 1: {resolved.day1CheckedIn ? 'Checked In' : 'Pending'}
-                </span>
-                <span className={`px-2.5 py-1 rounded-full ${resolved.day2CheckedIn ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
-                  Day 2: {resolved.day2CheckedIn ? 'Checked In' : 'Pending'}
-                </span>
-              </div>
-              <button
-                type="button"
-                disabled={resolved.alreadyCheckedInToday}
-                onClick={() => void confirmCheckIn('qr_web')}
-                className="w-full rounded-xl bg-emerald-700 text-white py-3 font-bold text-base hover:bg-emerald-800 disabled:bg-amber-600"
-              >
-                {resolved.alreadyCheckedInToday ? 'Already Checked In Today' : `Confirm Check-In (${resolved.activeEventDate})`}
-              </button>
-            </div>
-          )}
+          <div className="text-xl font-bold">{resolved.fullName}</div>
+          <div className="text-sm text-[#6a5256]">{resolved.schoolNameGu} • Batch {resolved.lastStudyYear ?? '—'}</div>
+          <div className="flex gap-2 text-xs">
+            <span className={`px-2.5 py-1 rounded-full ${resolved.day1CheckedIn ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
+              Day 1: {resolved.day1CheckedIn ? 'Checked In' : 'Pending'}
+            </span>
+            <span className={`px-2.5 py-1 rounded-full ${resolved.day2CheckedIn ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
+              Day 2: {resolved.day2CheckedIn ? 'Checked In' : 'Pending'}
+            </span>
+          </div>
+          {(() => {
+            const doneForSelected = selectedDate === '2026-12-27' ? resolved.day2CheckedIn : resolved.day1CheckedIn;
+            return (
+              <>
+                <button
+                  type="button"
+                  disabled={doneForSelected}
+                  onClick={() => void confirmCheckIn(resolvedSource === 'manual' ? 'manual_web' : 'qr_web')}
+                  className="w-full rounded-xl bg-emerald-700 text-white py-3 font-bold text-base hover:bg-emerald-800 disabled:bg-amber-600"
+                >
+                  {doneForSelected
+                    ? `Already Checked In (${selectedDate})`
+                    : `${resolvedSource === 'manual' ? 'Manual Check-In' : 'Confirm QR Check-In'} (${selectedDate})`}
+                </button>
+                {doneForSelected && (
+                  <Link href="/admin/attendance" className="block text-center text-xs text-[#6b1426] underline">
+                    Need to undo an accidental check-in? Open Attendance &amp; Reverse w/ reason →
+                  </Link>
+                )}
+              </>
+            );
+          })()}
+        </div>
+      )}
         </>
       )}
     </div>

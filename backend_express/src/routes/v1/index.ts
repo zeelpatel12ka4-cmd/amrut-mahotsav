@@ -1071,16 +1071,23 @@ v1Router.post(
   async (req, res) => {
     const cfg = await assertQuickCheckInAllowed(req.staff);
     const admin = getSupabaseAdmin();
-    const { kind, id, eventDate, overrideSchoolId, overrideYear } = req.body as {
+    const { kind, id, mode, eventDate, overrideSchoolId, overrideYear } = req.body as {
       kind: 'registered' | 'preregistered';
       id: string;
+      mode: 'pass_only' | 'check_in';
       eventDate?: string;
       overrideSchoolId?: string | null;
       overrideYear?: number | null;
     };
     const activeDate = resolveEventDate(env.EVENT_DAY_1, env.EVENT_DAY_2, eventDate);
-    const isStaff = Boolean(req.staff);
-    const scanMethod = isStaff ? 'volunteer_mobile_checkin' : 'self_mobile_checkin';
+    if (mode === 'check_in' && !req.staff) {
+      throw Errors.forbidden('Staff login required to mark attendance.');
+    }
+    // CRITICAL: ONLY explicit mode === 'check_in' (from Volunteer/Admin panel) marks attendance!
+    // Public /attend and Flutter Student mode ALWAYS send mode: 'pass_only' so a logged-in
+    // Admin cookie or Volunteer session in the same browser/phone NEVER auto-marks attendance!
+    const shouldMarkAttendance = mode === 'check_in' && Boolean(req.staff);
+    const scanMethod = shouldMarkAttendance ? 'volunteer_mobile_checkin' : 'self_mobile_checkin';
     const actorRole = req.staff?.role ?? 'student_self';
 
     let regUuid = id;
@@ -1089,7 +1096,7 @@ v1Router.post(
     let qrUrl = '';
     let attendanceMarked = false;
 
-    if (!isStaff) {
+    if (!shouldMarkAttendance) {
       // Public self-service flow: ONLY issue/retrieve the official QR Pass.
       // Attendance stays PENDING until a volunteer scans the QR or clicks Check In!
       if (kind === 'preregistered') {
@@ -1272,7 +1279,7 @@ v1Router.post(
       day2CheckedIn,
       qrPayloadUrl: qrUrl,
       capabilityToken: signCapabilityToken(regUuid),
-    }, isStaff ? 201 : 200);
+    }, shouldMarkAttendance ? 201 : 200);
   },
 );
 

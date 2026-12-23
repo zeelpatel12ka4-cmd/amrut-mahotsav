@@ -69,7 +69,7 @@ export default function AdminAlumniPage() {
         '/quick-checkin/confirm',
         {
           method: 'POST',
-          body: JSON.stringify({ kind, id }),
+          body: JSON.stringify({ kind, id, mode: 'check_in' }),
         },
       );
       setMsg({

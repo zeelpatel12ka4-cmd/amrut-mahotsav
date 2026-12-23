@@ -202,6 +202,7 @@ export const QuickCheckInLookupSchema = z.object({
 export const QuickCheckInConfirmSchema = z.object({
   kind: z.enum(['registered', 'preregistered']),
   id: z.string().uuid(),
+  mode: z.enum(['pass_only', 'check_in']).optional().default('pass_only'),
   eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   overrideSchoolId: z.string().uuid().optional().nullable(),
   overrideYear: z.coerce.number().int().min(1930).max(2026).optional().nullable(),
