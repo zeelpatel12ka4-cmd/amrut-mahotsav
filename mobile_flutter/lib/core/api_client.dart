@@ -161,6 +161,36 @@ class ApiClient {
     }
   }
 
+  Future<dynamic> put(String path, Map<String, dynamic> body, {String? idempotencyKey}) async {
+    try {
+      final res = await _dio.put(
+        path,
+        data: body,
+        options: idempotencyKey != null ? Options(headers: {'Idempotency-Key': idempotencyKey}) : null,
+      );
+      return (res.data as Map)['data'];
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && !path.startsWith('/auth/') && await _tryRefresh()) {
+        final retry = await _dio.put(path, data: body);
+        return (retry.data as Map)['data'];
+      }
+      _throwDioError(e);
+    }
+  }
+
+  Future<dynamic> patch(String path, Map<String, dynamic> body) async {
+    try {
+      final res = await _dio.patch(path, data: body);
+      return (res.data as Map)['data'];
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && !path.startsWith('/auth/') && await _tryRefresh()) {
+        final retry = await _dio.patch(path, data: body);
+        return (retry.data as Map)['data'];
+      }
+      _throwDioError(e);
+    }
+  }
+
   Future<bool> _tryRefresh() async {
     final rt = _session?.refreshToken;
     if (rt == null || rt.isEmpty) return false;

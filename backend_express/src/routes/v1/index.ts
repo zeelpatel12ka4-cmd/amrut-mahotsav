@@ -24,6 +24,8 @@ import { buildSchoolWiseSummary, resolveCustomExportColumns } from '../../utils/
 import { renderIdCardsPdf } from '../../integrations/pdf/pdf-renderer.js';
 import type { CardLayoutConfig } from '../../integrations/pdf/id-card-template.js';
 import { reconcileAndCompletePending } from '../../workers/sync-worker.js';
+import { CANONICAL_MEAL_TYPES, DEFAULT_MEAL_CONFIG, MEAL_COPY, isMealSelectionEditingAllowed, mapMealRpcError } from '../../utils/meals.js';
+import { loadMealCatalogAndConfig, loadRegistrationMeals, mealsRouter } from './meals.js';
 import {
   buildAndCacheSingleIdCardPdf,
   createRegistration,
@@ -62,6 +64,7 @@ const upload = multer({
 });
 
 export const v1Router = Router();
+v1Router.use(mealsRouter);
 
 // 1. Health & Public Config
 v1Router.get('/health', async (_req, res) => {
@@ -84,13 +87,17 @@ v1Router.get('/config/public', async (_req, res) => {
       selfRegistrationOpen: true,
       otpEnabled: env.OTP_ENABLED,
       schools: [],
+      mealTypes: CANONICAL_MEAL_TYPES,
+      mealConfig: DEFAULT_MEAL_CONFIG,
+      mealCopy: MEAL_COPY,
     });
     return;
   }
   const admin = getSupabaseAdmin();
-  const [{ data: cfgRow }, { data: schools }] = await Promise.all([
+  const [{ data: cfgRow }, { data: schools }, mealMeta] = await Promise.all([
     admin.from('system_settings').select('value').eq('key', 'event_config').single(),
     admin.from('schools').select('id, code, name_gu, name_en').eq('is_active', true).order('sort_order', { ascending: true }),
+    loadMealCatalogAndConfig().catch(() => ({ mealTypes: [], mealConfig: DEFAULT_MEAL_CONFIG })),
   ]);
   const cfg = (cfgRow?.value as Record<string, unknown> | undefined) ?? {};
   sendSuccess(res, {
@@ -103,6 +110,9 @@ v1Router.get('/config/public', async (_req, res) => {
     selfCheckInByMobileEnabled: cfg.selfCheckInByMobileEnabled !== false,
     otpEnabled: Boolean(cfg.otpEnabled ?? env.OTP_ENABLED),
     schools: schools ?? [],
+    mealTypes: mealMeta.mealTypes.length > 0 ? mealMeta.mealTypes : CANONICAL_MEAL_TYPES,
+    mealConfig: mealMeta.mealConfig,
+    mealCopy: MEAL_COPY,
   });
 });
 
@@ -212,7 +222,7 @@ v1Router.get('/registrations/search', requireAuth, requireRole('volunteer', 'adm
 
   let query = getSupabaseAdmin()
     .from('event_registrations')
-    .select('id, registration_id, full_name, mobile_e164, mobile_verified, school_id, school_other_text, last_study_year, current_city, source, status, duplicate_review_status, created_at, schools(name_gu, name_en), attendance(event_date, status)', { count: 'exact' })
+    .select('id, registration_id, full_name, mobile_e164, mobile_verified, school_id, school_other_text, last_study_year, village, current_city, source, status, duplicate_review_status, created_at, schools(name_gu, name_en), attendance(event_date, status)', { count: 'exact' })
     .order('created_at', { ascending: false })
     .range(from, from + pageSize - 1);
 
@@ -337,6 +347,7 @@ v1Router.post('/check-ins/resolve', requireAuth, requireRole('volunteer', 'admin
   const attList = (reg.attendance as { event_date: string; status: string; check_in_time: string }[]) ?? [];
   const day1Done = attList.some((a) => a.event_date === env.EVENT_DAY_1 && a.status === 'checked_in');
   const day2Done = attList.some((a) => a.event_date === env.EVENT_DAY_2 && a.status === 'checked_in');
+  const mealState = await loadRegistrationMeals(String(reg.id), req.staff?.id, req.staff?.role).catch(() => null);
 
   sendSuccess(res, {
     registrationUuid: reg.id,
@@ -345,11 +356,15 @@ v1Router.post('/check-ins/resolve', requireAuth, requireRole('volunteer', 'admin
     schoolNameGu: (reg.schools as { name_gu?: string } | null)?.name_gu ?? reg.school_other_text ?? '',
     schoolNameEn: (reg.schools as { name_en?: string } | null)?.name_en ?? reg.school_other_text ?? '',
     lastStudyYear: reg.last_study_year,
+    village: (reg as { village?: string | null }).village ?? reg.current_city ?? null,
     mobileVerified: reg.mobile_verified,
     activeEventDate,
     day1CheckedIn: day1Done,
     day2CheckedIn: day2Done,
     alreadyCheckedInToday: activeEventDate === env.EVENT_DAY_2 ? day2Done : day1Done,
+    mealConfig: mealState?.mealConfig ?? DEFAULT_MEAL_CONFIG,
+    selectedMealCodes: mealState?.selectedMealCodes ?? [],
+    meals: mealState?.meals ?? [],
   });
 });
 
@@ -496,7 +511,7 @@ v1Router.get('/admin/reports', requireAuth, requireRole('admin', 'super_admin'),
   for (const r of regs) {
     const sk = r.school_id ? (schoolName.get(r.school_id) ?? 'Unknown') : 'Other';
     bySchool[sk] = (bySchool[sk] ?? 0) + 1;
-    const yk = String(r.last_study_year);
+    const yk = r.last_study_year === null || r.last_study_year === undefined ? 'Not provided' : String(r.last_study_year);
     byYear[yk] = (byYear[yk] ?? 0) + 1;
     const ck = r.current_city || 'Not provided';
     byCity[ck] = (byCity[ck] ?? 0) + 1;
@@ -798,6 +813,8 @@ v1Router.post('/admin/imports/:id/commit', requireAuth, requireRole('admin', 'su
           schoolId: null,
           schoolOtherText: raw[schoolKey],
           lastStudyYear: year,
+          village: trimCollapseSpaces(raw['Village'] || raw['Current City'] || raw['Birth Place'] || 'Not specified'),
+          selectedMealCodes: [],
           channel: 'web',
           confirmDistinctFromDuplicate: false,
           email: '',
@@ -1000,17 +1017,43 @@ v1Router.post(
     }
 
     const activeEventDate = resolveEventDate(env.EVENT_DAY_1, env.EVENT_DAY_2);
-    const [{ data: regs }, { data: alumRows }] = await Promise.all([
+    const [{ data: regs }, { data: alumRows }, mealMeta] = await Promise.all([
       admin
         .from('event_registrations')
-        .select('id, registration_id, full_name, mobile_e164, school_id, school_other_text, last_study_year, status, matched_alumni_id, schools(name_gu, name_en), attendance(event_date, status, check_in_time)')
+        .select('id, registration_id, full_name, mobile_e164, school_id, school_other_text, last_study_year, village, current_city, status, matched_alumni_id, schools(name_gu, name_en), attendance(event_date, status, check_in_time)')
         .eq('mobile_e164', phone.e164)
         .neq('status', 'deactivated'),
       admin
         .from('alumni_master')
-        .select('id, full_name_raw, mobile_e164, school_id, school_raw, last_study_year_num, schools(name_gu, name_en)')
+        .select('id, full_name_raw, mobile_e164, school_id, school_raw, last_study_year_num, current_city_raw, schools(name_gu, name_en)')
         .eq('mobile_e164', phone.e164),
+      loadMealCatalogAndConfig().catch(() => ({ mealTypes: [], mealConfig: DEFAULT_MEAL_CONFIG })),
     ]);
+
+    const regIds = (regs ?? []).map((r) => String(r.id));
+    const selByReg = new Map<string, string[]>();
+    const hasSelSet = new Set<string>();
+    if (regIds.length > 0) {
+      const { data: selRows } = await admin
+        .from('meal_selections')
+        .select('registration_id, selected, meal_types(code, sort_order)')
+        .in('registration_id', regIds);
+      const temp = new Map<string, { code: string; sort: number }[]>();
+      for (const s of selRows ?? []) {
+        const rid = String(s.registration_id);
+        hasSelSet.add(rid);
+        const mt = s.meal_types as { code?: string; sort_order?: number } | null;
+        if (s.selected && mt?.code) {
+          const arr = temp.get(rid) ?? [];
+          arr.push({ code: String(mt.code), sort: Number(mt.sort_order ?? 0) });
+          temp.set(rid, arr);
+        }
+      }
+      for (const [rid, arr] of temp) {
+        selByReg.set(rid, arr.sort((a, b) => a.sort - b.sort).map((x) => x.code));
+      }
+    }
+    const isStaffAdmin = req.staff?.role === 'admin' || req.staff?.role === 'super_admin';
 
     const promotedAlumniIds = new Set(
       (regs ?? []).map((r) => r.matched_alumni_id).filter(Boolean).map(String),
@@ -1018,48 +1061,72 @@ v1Router.post(
 
     const matches = [
       ...(regs ?? []).map((r) => {
+        const rid = String(r.id);
         const atts = (r.attendance as { event_date: string; status: string; check_in_time: string }[]) ?? [];
         const d1 = atts.some((a) => a.event_date === env.EVENT_DAY_1 && a.status === 'checked_in');
         const d2 = atts.some((a) => a.event_date === env.EVENT_DAY_2 && a.status === 'checked_in');
         const todayAtt = atts.find((a) => a.event_date === activeEventDate && a.status === 'checked_in');
+        const hasMealSelections = hasSelSet.has(rid);
+        const editCheck = isMealSelectionEditingAllowed(mealMeta.mealConfig, hasMealSelections, isStaffAdmin);
         return {
           kind: 'registered' as const,
-          id: String(r.id),
+          id: rid,
           registrationId: String(r.registration_id),
           fullName: String(r.full_name),
           maskedMobile: maskPhone(String(r.mobile_e164)),
           schoolNameGu: (r.schools as { name_gu?: string } | null)?.name_gu ?? r.school_other_text ?? '',
           schoolNameEn: (r.schools as { name_en?: string } | null)?.name_en ?? r.school_other_text ?? '',
           lastStudyYear: r.last_study_year as number | null,
+          village: (r as { village?: string | null }).village ?? (r.current_city as string | null) ?? null,
           missingSchool: !r.school_id && !r.school_other_text,
           missingYear: r.last_study_year === null,
           day1CheckedIn: d1,
           day2CheckedIn: d2,
           alreadyCheckedInToday: Boolean(todayAtt),
           checkedInTime: todayAtt?.check_in_time ?? null,
+          hasMealSelections,
+          selectedMealCodes: selByReg.get(rid) ?? [],
+          mealEditsAllowed: editCheck.allowed,
+          mealEditLockReason: editCheck.reason ?? null,
         };
       }),
       ...(alumRows ?? [])
         .filter((a) => !promotedAlumniIds.has(String(a.id)))
-        .map((a) => ({
-          kind: 'preregistered' as const,
-          id: String(a.id),
-          registrationId: null,
-          fullName: String(a.full_name_raw),
-          maskedMobile: maskPhone(String(a.mobile_e164)),
-          schoolNameGu: (a.schools as { name_gu?: string } | null)?.name_gu ?? a.school_raw ?? '',
-          schoolNameEn: (a.schools as { name_en?: string } | null)?.name_en ?? a.school_raw ?? '',
-          lastStudyYear: a.last_study_year_num as number | null,
-          missingSchool: !a.school_id && !a.school_raw,
-          missingYear: a.last_study_year_num === null,
-          day1CheckedIn: false,
-          day2CheckedIn: false,
-          alreadyCheckedInToday: false,
-          checkedInTime: null,
-        })),
+        .map((a) => {
+          const editCheck = isMealSelectionEditingAllowed(mealMeta.mealConfig, false, isStaffAdmin);
+          return {
+            kind: 'preregistered' as const,
+            id: String(a.id),
+            registrationId: null,
+            fullName: String(a.full_name_raw),
+            maskedMobile: maskPhone(String(a.mobile_e164)),
+            schoolNameGu: (a.schools as { name_gu?: string } | null)?.name_gu ?? a.school_raw ?? '',
+            schoolNameEn: (a.schools as { name_en?: string } | null)?.name_en ?? a.school_raw ?? '',
+            lastStudyYear: a.last_study_year_num as number | null,
+            village: (a.current_city_raw as string | null) ?? null,
+            missingSchool: !a.school_id && !a.school_raw,
+            missingYear: a.last_study_year_num === null,
+            day1CheckedIn: false,
+            day2CheckedIn: false,
+            alreadyCheckedInToday: false,
+            checkedInTime: null,
+            hasMealSelections: false,
+            selectedMealCodes: [] as string[],
+            mealEditsAllowed: editCheck.allowed,
+            mealEditLockReason: editCheck.reason ?? null,
+          };
+        }),
     ];
 
-    sendSuccess(res, { activeEventDate, day1Date: env.EVENT_DAY_1, day2Date: env.EVENT_DAY_2, matches });
+    sendSuccess(res, {
+      activeEventDate,
+      day1Date: env.EVENT_DAY_1,
+      day2Date: env.EVENT_DAY_2,
+      mealTypes: mealMeta.mealTypes.length > 0 ? mealMeta.mealTypes : CANONICAL_MEAL_TYPES,
+      mealConfig: mealMeta.mealConfig,
+      mealCopy: MEAL_COPY,
+      matches,
+    });
   },
 );
 
@@ -1071,13 +1138,15 @@ v1Router.post(
   async (req, res) => {
     const cfg = await assertQuickCheckInAllowed(req.staff);
     const admin = getSupabaseAdmin();
-    const { kind, id, mode, eventDate, overrideSchoolId, overrideYear } = req.body as {
+    const { kind, id, mode, eventDate, overrideSchoolId, overrideYear, selectedMealCodes, mealSelectionsSubmitted } = req.body as {
       kind: 'registered' | 'preregistered';
       id: string;
       mode: 'pass_only' | 'check_in';
       eventDate?: string;
       overrideSchoolId?: string | null;
       overrideYear?: number | null;
+      selectedMealCodes?: string[];
+      mealSelectionsSubmitted?: boolean;
     };
     const activeDate = resolveEventDate(env.EVENT_DAY_1, env.EVENT_DAY_2, eventDate);
     if (mode === 'check_in' && !req.staff) {
@@ -1095,101 +1164,56 @@ v1Router.post(
     let promoted = false;
     let qrUrl = '';
     let attendanceMarked = false;
+    let savedMealCodes: string[] = [];
 
     if (!shouldMarkAttendance) {
-      // Public self-service flow: ONLY issue/retrieve the official QR Pass.
+      // Public self-service flow: atomically promote (preserving existing ID/QR) + save meals BEFORE returning QR!
       // Attendance stays PENDING until a volunteer scans the QR or clicks Check In!
       if (kind === 'preregistered') {
-        const { data: existingPromoted } = await admin
-          .from('event_registrations')
-          .select('id, registration_id')
-          .eq('matched_alumni_id', id)
-          .neq('status', 'deactivated')
-          .order('created_at', { ascending: true })
-          .limit(1)
-          .maybeSingle();
-
-        if (existingPromoted) {
-          regUuid = String(existingPromoted.id);
-          regCode = String(existingPromoted.registration_id);
-        } else {
-          const { data: alum } = await admin
-            .from('alumni_master')
-            .select('*')
-            .eq('id', id)
-            .maybeSingle();
-          if (!alum) throw Errors.notFound('Pre-registered record not found');
-
-          const opaqueToken = generateOpaqueQrToken();
-          const prefix = String(cfg.registrationPrefix ?? env.REGISTRATION_ID_PREFIX);
-          const resolvedSchoolId = overrideSchoolId ?? (alum.school_id as string | null) ?? null;
-          const resolvedSchoolOther = resolvedSchoolId
-            ? null
-            : (String(alum.school_raw ?? '').trim() || 'Not specified (Pre-registered)');
-
-          const { data: rpcRes, error } = await admin.rpc('create_event_registration', {
-            p_full_name: String(alum.full_name_raw),
-            p_full_name_norm: String(alum.full_name_norm),
-            p_mobile_raw: String(alum.mobile_raw ?? ''),
-            p_mobile_e164: String(alum.mobile_e164 ?? alum.mobile_raw ?? ''),
-            p_mobile_verified: false,
-            p_whatsapp_raw: (alum.whatsapp_raw as string | null) ?? null,
-            p_whatsapp_e164: (alum.whatsapp_e164 as string | null) ?? null,
-            p_school_id: resolvedSchoolId,
-            p_school_other_text: resolvedSchoolOther,
-            p_last_study_year: overrideYear ?? (alum.last_study_year_num as number | null) ?? null,
-            p_birth_place: (alum.birth_place_raw as string | null) ?? null,
-            p_current_city: (alum.current_city_raw as string | null) ?? null,
-            p_current_address: (alum.current_address_raw as string | null) ?? null,
-            p_year_of_birth: (alum.year_of_birth_num as number | null) ?? null,
-            p_qualification: (alum.qualification_raw as string | null) ?? null,
-            p_occupation: (alum.occupation_raw as string | null) ?? null,
-            p_email: (alum.email_raw as string | null) ?? null,
-            p_additional_note: (alum.additional_note_raw as string | null) ?? null,
-            p_source: 'alumni_preregistered',
-            p_idempotency_key: `promote:${id}`,
-            p_token_hash: hashQrToken(opaqueToken),
-            p_token_encrypted: encryptQrToken(opaqueToken),
-            p_prefix: prefix,
-            p_counter_id: null,
-            p_created_by: null,
-            p_actor_role: actorRole,
-            p_matched_alumni_id: id,
-            p_request_id: req.requestId,
-            p_ip_hash: hashIp(req.ip),
-            p_duplicate_candidates: [],
-            p_duplicate_review_status: 'new',
-            p_initial_status: 'confirmed',
-          });
-
-          if (error) {
-            if (error.code === '23505') {
-              const { data: winner } = await admin
-                .from('event_registrations')
-                .select('id, registration_id')
-                .eq('matched_alumni_id', id)
-                .neq('status', 'deactivated')
-                .limit(1)
-                .single();
-              if (!winner) throw error;
-              regUuid = String(winner.id);
-              regCode = String(winner.registration_id);
-            } else {
-              throw error;
-            }
-          } else {
-            regUuid = String(rpcRes.id);
-            regCode = String(rpcRes.registration_id);
-            promoted = !Boolean(rpcRes.replayed);
-            if (promoted) qrUrl = buildQrVerificationUrl(opaqueToken);
-          }
-        }
+        const opaqueToken = generateOpaqueQrToken();
+        const prefix = String(cfg.registrationPrefix ?? env.REGISTRATION_ID_PREFIX);
+        const { data: rpcRes, error } = await admin.rpc('promote_alumni_with_meals', {
+          p_alumni_id: id,
+          p_meal_codes: selectedMealCodes ?? [],
+          p_token_hash: hashQrToken(opaqueToken),
+          p_token_encrypted: encryptQrToken(opaqueToken),
+          p_prefix: prefix,
+          p_actor_id: req.staff?.id ?? null,
+          p_actor_role: actorRole,
+          p_source: 'quick_checkin_pass',
+          p_override_school_id: overrideSchoolId ?? null,
+          p_override_year: overrideYear ?? null,
+          p_request_id: req.requestId,
+          p_ip_hash: hashIp(req.ip),
+        });
+        if (error) throw mapMealRpcError(error);
+        if (rpcRes?.outcome === 'not_found') throw Errors.notFound('Pre-registered record not found');
+        regUuid = String(rpcRes.id);
+        regCode = String(rpcRes.registration_id);
+        promoted = Boolean(rpcRes.promoted);
+        savedMealCodes = Array.isArray(rpcRes.selected_codes) ? (rpcRes.selected_codes as string[]) : [];
+        if (promoted) qrUrl = buildQrVerificationUrl(opaqueToken);
       } else {
         const existingReg = await getRegistrationByIdOrCode(id);
         if (existingReg.status === 'deactivated') {
           throw Errors.forbidden('Registration is deactivated');
         }
         regCode = String(existingReg.registration_id);
+
+        if (mealSelectionsSubmitted || selectedMealCodes !== undefined) {
+          const { data: mealRes, error: mealErr } = await admin.rpc('save_meal_selections', {
+            p_registration_uuid: existingReg.id,
+            p_meal_codes: selectedMealCodes ?? [],
+            p_actor_id: req.staff?.id ?? null,
+            p_actor_role: actorRole,
+            p_source: 'quick_checkin_pass',
+            p_request_id: req.requestId,
+            p_ip_hash: hashIp(req.ip),
+          });
+          if (mealErr) throw mapMealRpcError(mealErr);
+          if (mealRes?.outcome === 'deactivated') throw Errors.forbidden('Registration is deactivated');
+          savedMealCodes = Array.isArray(mealRes?.selected_codes) ? (mealRes.selected_codes as string[]) : [];
+        }
       }
     } else if (kind === 'preregistered') {
       // Authenticated Volunteer/Admin: promote AND mark attendance immediately in 1 click
@@ -1266,6 +1290,10 @@ v1Router.post(
 
     // Lazy import to avoid circularity
     const { signCapabilityToken } = await import('../../utils/qr-crypto.js');
+    if (savedMealCodes.length === 0 && !mealSelectionsSubmitted && selectedMealCodes === undefined) {
+      const mealState = await loadRegistrationMeals(regUuid, req.staff?.id, req.staff?.role).catch(() => null);
+      savedMealCodes = mealState?.selectedMealCodes ?? [];
+    }
     sendSuccess(res, {
       id: regUuid,
       registrationId: regCode || String(reg.registration_id),
@@ -1277,6 +1305,7 @@ v1Router.post(
       attendanceMarked,
       day1CheckedIn,
       day2CheckedIn,
+      selectedMealCodes: savedMealCodes,
       qrPayloadUrl: qrUrl,
       capabilityToken: signCapabilityToken(regUuid),
     }, shouldMarkAttendance ? 201 : 200);

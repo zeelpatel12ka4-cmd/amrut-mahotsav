@@ -5,6 +5,7 @@ import 'core/config.dart';
 import 'core/connectivity_banner.dart';
 import 'core/i18n.dart';
 import 'features/screens.dart';
+import 'features/meal_screens.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -264,6 +265,14 @@ class VolunteerHomeScreen extends StatelessWidget {
                 const SizedBox(height: 14),
                 _bigButton(Icons.qr_code_scanner, l.tr('QR સ્કેન / ચેક-ઇન', 'Scan QR / Check-in'), Colors.green.shade700, () {
                   Navigator.push(context, MaterialPageRoute(builder: (_) => QrCheckInScreen(locale: l, api: api)));
+                }),
+                const SizedBox(height: 14),
+                _bigButton(Icons.restaurant_menu, l.tr('ભોજન પાસ સંખ્યા ફાળવણી', 'Meal Quantity Allocation'), const Color(0xFF9C5214), () {
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => MealAllocationScreen(locale: l, api: api)));
+                }),
+                const SizedBox(height: 14),
+                _bigButton(Icons.storefront, l.tr('કાઉન્ટર પાસ વિતરણ', 'Counter Pass Distribution'), Colors.indigo.shade700, () {
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => CounterIssuanceScreen(locale: l, api: api)));
                 }),
                 const SizedBox(height: 14),
                 _bigButton(Icons.search, l.tr('પહેલા શોધો / રીપ્રિન્ટ', 'Search Existing / Reprint'), const Color(0xFF8A5A10), () {

@@ -9,6 +9,7 @@ import '../core/api_client.dart';
 import '../core/config.dart';
 import '../core/connectivity_banner.dart';
 import '../core/i18n.dart';
+import 'meal_screens.dart';
 
 const kMaroon = Color(0xFF6B1426);
 const kGold = Color(0xFFE7C268);
@@ -25,6 +26,8 @@ class DigitalPassView extends StatelessWidget {
   final String? capabilityToken;
   final bool mobileVerified;
   final bool attendancePending;
+  final List<String> selectedMealCodes;
+  final List<Map<String, dynamic>> mealTypes;
 
   const DigitalPassView({
     super.key,
@@ -37,6 +40,8 @@ class DigitalPassView extends StatelessWidget {
     this.capabilityToken,
     this.mobileVerified = false,
     this.attendancePending = false,
+    this.selectedMealCodes = const [],
+    this.mealTypes = const [],
   });
 
   Future<void> _sharePdf(BuildContext context) async {
@@ -58,12 +63,16 @@ class DigitalPassView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l = locale;
+    final catalog = mealTypes.isNotEmpty ? mealTypes : kFallbackMealTypes;
+    final chosenMeals = catalog.where((m) => selectedMealCodes.contains(m['code'].toString())).toList();
+
     return Scaffold(
       backgroundColor: kCream,
       appBar: AppBar(
         backgroundColor: kMaroon,
         foregroundColor: Colors.white,
-        title: Text(locale.tr('ડિજિટલ પાસ', 'Digital Entry Pass')),
+        title: Text(l.tr('ડિજિટલ પાસ', 'Digital Entry Pass')),
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
@@ -76,7 +85,7 @@ class DigitalPassView extends StatelessWidget {
               children: [
                 const Text(AppConfig.legacyPeriod, style: TextStyle(color: kMaroon, fontWeight: FontWeight.bold, fontSize: 12)),
                 const SizedBox(height: 6),
-                Text(locale.tr('અમૃત મહોત્સવ ૨૦૨૬', 'Amrut Mahotsav 2026'), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: kMaroon)),
+                Text(l.tr('અમૃત મહોત્સવ ૨૦૨૬', 'Amrut Mahotsav 2026'), style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: kMaroon)),
                 const SizedBox(height: 12),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
@@ -97,22 +106,42 @@ class DigitalPassView extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                     decoration: BoxDecoration(color: const Color(0xFFFFF3D1), borderRadius: BorderRadius.circular(18), border: Border.all(color: kGold)),
                     child: Text(
-                      locale.tr('હાજરી બાકી છે — ગેટ પર સ્વયંસેવકને બતાવો', 'Attendance Pending — Show to volunteer at gate'),
+                      l.tr('હાજરી બાકી છે — ગેટ પર સ્વયંસેવકને બતાવો', 'Attendance Pending — Show to volunteer at gate'),
                       textAlign: TextAlign.center,
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: kMaroon),
                     ),
                   ),
                   const SizedBox(height: 8),
                 ],
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: const Color(0xFFFFFAF0), borderRadius: BorderRadius.circular(12), border: Border.all(color: const Color(0xFFEADBC1))),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l.tr('સાચવેલ ભોજન પાસ પસંદગી', 'Saved Meal Preferences'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: kMaroon)),
+                      const SizedBox(height: 4),
+                      if (chosenMeals.isEmpty)
+                        Text(l.tr('કોઈ ભોજન પસંદ કરેલ નથી.', 'No meals selected.'), style: const TextStyle(fontSize: 12, color: Colors.black54))
+                      else
+                        ...chosenMeals.map((m) => Text(
+                              '• ${m['event_date'] == '2026-12-26' ? l.tr('26 ડિસે.', '26 Dec') : l.tr('27 ડિસે.', '27 Dec')} — ${l.isGu ? m['name_gu'] : m['name_en']}',
+                              style: const TextStyle(fontSize: 12),
+                            )),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
                 Text(
-                  locale.tr('૨૬ અને ૨૭ ડિસેમ્બર બંને દિવસ માન્ય', 'Valid on both 26 & 27 Dec 2026'),
+                  l.tr('૨૬ અને ૨૭ ડિસેમ્બર બંને દિવસ માન્ય', 'Valid on both 26 & 27 Dec 2026'),
                   style: const TextStyle(fontSize: 13, color: Colors.black54),
                 ),
                 const SizedBox(height: 6),
                 Text(
                   mobileVerified
-                      ? locale.tr('ચકાસાયેલ મોબાઇલ', 'Verified contact')
-                      : locale.tr('મોબાઇલ ચકાસ્યા વિના (OTP બંધ)', 'Unverified mobile (OTP disabled)'),
+                      ? l.tr('ચકાસાયેલ મોબાઇલ', 'Verified contact')
+                      : l.tr('મોબાઇલ ચકાસ્યા વિના (OTP બંધ)', 'Unverified mobile (OTP disabled)'),
                   style: const TextStyle(fontSize: 12, color: Colors.brown),
                 ),
                 const SizedBox(height: 18),
@@ -123,7 +152,7 @@ class DigitalPassView extends StatelessWidget {
                     style: FilledButton.styleFrom(backgroundColor: kMaroon),
                     onPressed: () => _sharePdf(context),
                     icon: const Icon(Icons.picture_as_pdf),
-                    label: Text(locale.tr('આઈડી કાર્ડ PDF શેર / સેવ કરો', 'Save / Share ID Card PDF')),
+                    label: Text(l.tr('આઈડી કાર્ડ PDF શેર / સેવ કરો', 'Save / Share ID Card PDF')),
                   ),
                 ),
               ],
@@ -135,8 +164,7 @@ class DigitalPassView extends StatelessWidget {
   }
 }
 
-/// Shared 13-field bilingual registration form (Student self-reg & Volunteer counter-assisted).
-/// Explicitly NO photograph field (PRD §3.2 / TRD §1.1).
+/// Simplified 5-field New Registration Form + 6 Meal Checkboxes (NO qty inputs, NO photo field!).
 class RegistrationScreen extends StatefulWidget {
   final AppLocaleController locale;
   final ApiClient api;
@@ -155,80 +183,48 @@ class RegistrationScreen extends StatefulWidget {
 
 class _RegistrationScreenState extends State<RegistrationScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _nameCtrl = TextEditingController();
+  final _firstNameCtrl = TextEditingController();
   final _mobileCtrl = TextEditingController();
   final _schoolOtherCtrl = TextEditingController();
   final _yearCtrl = TextEditingController();
-  final _waCtrl = TextEditingController();
-  final _birthPlaceCtrl = TextEditingController();
-  final _cityCtrl = TextEditingController();
-  final _addrCtrl = TextEditingController();
-  final _yobCtrl = TextEditingController();
-  final _qualCtrl = TextEditingController();
-  final _occCtrl = TextEditingController();
-  final _emailCtrl = TextEditingController();
-  final _noteCtrl = TextEditingController();
+  final _villageCtrl = TextEditingController();
 
   List<Map<String, dynamic>> _schools = [];
+  List<Map<String, dynamic>> _mealTypes = kFallbackMealTypes;
   String? _selectedSchoolId;
-  bool _waSame = true;
+  Set<String> _selectedMealCodes = {};
   bool _busy = false;
-  bool _refBusy = false;
   bool _isOnline = true;
   String? _error;
-  String? _matchedAlumniId;
-  List<Map<String, dynamic>> _refMatches = [];
   late final String _idemKey = 'fl-${DateTime.now().microsecondsSinceEpoch}';
-
-  Future<void> _lookupReference() async {
-    final mob = _mobileCtrl.text.trim();
-    if (mob.length < 6 || !_isOnline) return;
-    setState(() { _refBusy = true; _error = null; });
-    try {
-      final data = await widget.api.post('/reference/lookup', {
-        'mobile': mob,
-        if (_nameCtrl.text.trim().isNotEmpty) 'fullName': _nameCtrl.text.trim(),
-      }) as Map;
-      final list = (data['matches'] as List? ?? []).cast<Map<String, dynamic>>();
-      if (mounted) setState(() => _refMatches = list);
-    } on ApiFailure catch (e) {
-      if (mounted) setState(() => _error = widget.locale.isGu ? (e.messageGu ?? e.message) : e.message);
-    } finally {
-      if (mounted) setState(() => _refBusy = false);
-    }
-  }
-
-  void _applyPrefill(Map<String, dynamic> m) {
-    setState(() {
-      if ((m['fullName'] ?? '').toString().isNotEmpty) _nameCtrl.text = m['fullName'].toString();
-      if (m['schoolId'] != null) {
-        _selectedSchoolId = m['schoolId'].toString();
-      } else if ((m['schoolRaw'] ?? '').toString().isNotEmpty) {
-        _selectedSchoolId = 'OTHER';
-        _schoolOtherCtrl.text = m['schoolRaw'].toString();
-      }
-      if (m['lastStudyYear'] != null) _yearCtrl.text = m['lastStudyYear'].toString();
-      if (m['yearOfBirth'] != null) _yobCtrl.text = m['yearOfBirth'].toString();
-      if (m['birthPlace'] != null) _birthPlaceCtrl.text = m['birthPlace'].toString();
-      if (m['currentCity'] != null) _cityCtrl.text = m['currentCity'].toString();
-      if (m['qualification'] != null) _qualCtrl.text = m['qualification'].toString();
-      if (m['occupation'] != null) _occCtrl.text = m['occupation'].toString();
-      _matchedAlumniId = m['alumniId']?.toString();
-      _refMatches = [];
-    });
-  }
 
   @override
   void initState() {
     super.initState();
-    _loadSchools();
+    _loadConfig();
   }
 
-  Future<void> _loadSchools() async {
+  @override
+  void dispose() {
+    _firstNameCtrl.dispose();
+    _mobileCtrl.dispose();
+    _schoolOtherCtrl.dispose();
+    _yearCtrl.dispose();
+    _villageCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadConfig() async {
     try {
       final cfg = await widget.api.get('/config/public') as Map;
       final list = (cfg['schools'] as List? ?? []).cast<Map<String, dynamic>>();
-      if (mounted) setState(() => _schools = list);
+      final meals = (cfg['mealTypes'] as List? ?? []).cast<Map<String, dynamic>>();
+      if (mounted) {
+        setState(() {
+          _schools = list;
+          if (meals.isNotEmpty) _mealTypes = meals;
+        });
+      }
     } catch (_) {}
   }
 
@@ -238,35 +234,35 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       return;
     }
     if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final yearRaw = _yearCtrl.text.trim();
+    final int? parsedYear = yearRaw.isEmpty ? null : int.tryParse(yearRaw);
+    if (yearRaw.isNotEmpty && (parsedYear == null || parsedYear < 1930 || parsedYear > 2026)) {
+      setState(() => _error = widget.locale.tr('વર્ષ ૧૯૩૦ થી ૨૦૨૬ વચ્ચે દાખલ કરો અથવા ખાલી રાખો.', 'Year must be 1930–2026 or blank.'));
+      return;
+    }
+
     setState(() { _busy = true; _error = null; });
     try {
       final isOther = _selectedSchoolId == 'OTHER' || _selectedSchoolId == null;
       final data = await widget.api.post(
         '/registrations',
         {
-          'fullName': _nameCtrl.text.trim(),
+          'fullName': _firstNameCtrl.text.trim(),
           'mobile': _mobileCtrl.text.trim(),
           'schoolId': isOther ? null : _selectedSchoolId,
           'schoolOtherText': isOther ? _schoolOtherCtrl.text.trim() : null,
-          'lastStudyYear': int.parse(_yearCtrl.text.trim()),
-          'whatsappSameAsMobile': _waSame,
-          'whatsapp': _waSame ? null : (_waCtrl.text.trim().isEmpty ? null : _waCtrl.text.trim()),
-          'birthPlace': _birthPlaceCtrl.text.trim().isEmpty ? null : _birthPlaceCtrl.text.trim(),
-          'currentCity': _cityCtrl.text.trim().isEmpty ? null : _cityCtrl.text.trim(),
-          'currentAddress': _addrCtrl.text.trim().isEmpty ? null : _addrCtrl.text.trim(),
-          'yearOfBirth': _yobCtrl.text.trim().isEmpty ? null : int.tryParse(_yobCtrl.text.trim()),
-          'qualification': _qualCtrl.text.trim().isEmpty ? null : _qualCtrl.text.trim(),
-          'occupation': _occCtrl.text.trim().isEmpty ? null : _occCtrl.text.trim(),
-          'email': _emailCtrl.text.trim(),
-          'additionalNote': _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+          'lastStudyYear': parsedYear,
+          'village': _villageCtrl.text.trim(),
+          'selectedMealCodes': _selectedMealCodes.toList(),
           'channel': 'flutter',
-          if (_matchedAlumniId != null) 'matchedAlumniId': _matchedAlumniId,
           'confirmDistinctFromDuplicate': confirmDistinct,
         },
         idempotencyKey: confirmDistinct ? '$_idemKey-distinct' : _idemKey,
       ) as Map;
 
       if (!mounted) return;
+      final savedMeals = (data['selectedMealCodes'] as List? ?? _selectedMealCodes.toList()).map((e) => e.toString()).toList();
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
@@ -275,10 +271,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             api: widget.api,
             regUuid: data['id'].toString(),
             registrationId: data['registrationId'].toString(),
-            fullName: _nameCtrl.text.trim(),
+            fullName: _firstNameCtrl.text.trim(),
             qrPayloadUrl: data['qrPayloadUrl'].toString(),
             capabilityToken: data['capabilityToken']?.toString(),
             mobileVerified: data['mobileVerified'] == true,
+            selectedMealCodes: savedMeals,
+            mealTypes: _mealTypes,
           ),
         ),
       );
@@ -311,8 +309,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     }
   }
 
-  InputDecoration _dec(String label, {bool req = false}) => InputDecoration(
+  InputDecoration _dec(String label, {bool req = false, String? hint}) => InputDecoration(
         labelText: req ? '$label *' : label,
+        hintText: hint,
         filled: true,
         fillColor: Colors.white,
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
@@ -350,45 +349,18 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                     Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Colors.red.shade50, borderRadius: BorderRadius.circular(12)), child: Text(_error!, style: TextStyle(color: Colors.red.shade900))),
                   ],
                   const SizedBox(height: 14),
-                  TextFormField(controller: _nameCtrl, decoration: _dec(l.fullName, req: true), validator: (v) => (v == null || v.trim().length < 2) ? 'Required' : null),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(controller: _mobileCtrl, keyboardType: TextInputType.phone, decoration: _dec(l.mobile, req: true), validator: (v) => (v == null || v.trim().length < 6) ? 'Required' : null),
-                      ),
-                      const SizedBox(width: 8),
-                      SizedBox(
-                        height: 54,
-                        child: OutlinedButton.icon(
-                          onPressed: _refBusy ? null : _lookupReference,
-                          icon: const Icon(Icons.search, size: 18),
-                          label: Text(_refBusy ? '...' : l.tr('શોધો', 'Prefill')),
-                        ),
-                      ),
-                    ],
+                  TextFormField(
+                    controller: _firstNameCtrl,
+                    decoration: _dec(l.firstName, req: true, hint: l.tr('દા.ત. રમેશ / Ramesh', 'e.g. Ramesh')),
+                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
                   ),
-                  if (_refMatches.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(color: const Color(0xFFFFFAF0), borderRadius: BorderRadius.circular(12), border: Border.all(color: kGold)),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(l.tr('જૂની યાદી (માત્ર સંદર્ભ — નોંધણી થયેલ નથી):', 'Past alumni reference only (NOT registered):'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: kMaroon)),
-                          ..._refMatches.map((m) => ListTile(
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                                title: Text('${m['fullName']} (${m['lastStudyYear'] ?? '—'})', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                                subtitle: Text('${m['schoolRaw'] ?? '—'} • ${m['maskedMobile'] ?? ''}', style: const TextStyle(fontSize: 11)),
-                                trailing: const Icon(Icons.download_done, size: 18, color: kMaroon),
-                                onTap: () => _applyPrefill(m),
-                              )),
-                        ],
-                      ),
-                    ),
-                  ],
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _mobileCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: _dec(l.mobile, req: true, hint: '+91 98765 43210'),
+                    validator: (v) => (v == null || v.trim().length < 6) ? 'Required' : null,
+                  ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: _selectedSchoolId,
@@ -402,41 +374,30 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                   ),
                   if (_selectedSchoolId == 'OTHER') ...[
                     const SizedBox(height: 12),
-                    TextFormField(controller: _schoolOtherCtrl, decoration: _dec(l.tr('અન્ય શાળાનું નામ', 'Other school name'), req: true), validator: (v) => (v == null || v.trim().length < 2) ? 'Required' : null),
+                    TextFormField(
+                      controller: _schoolOtherCtrl,
+                      decoration: _dec(l.tr('અન્ય શાળાનું નામ', 'Other school name'), req: true),
+                      validator: (v) => (v == null || v.trim().length < 2) ? 'Required' : null,
+                    ),
                   ],
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _yearCtrl,
                     keyboardType: TextInputType.number,
-                    decoration: _dec(l.lastStudyYear, req: true),
-                    validator: (v) {
-                      final n = int.tryParse(v?.trim() ?? '');
-                      return (n == null || n < 1930 || n > 2026) ? '1930–2026' : null;
-                    },
+                    decoration: _dec(l.lastStudyYear, req: false, hint: '2005'),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _villageCtrl,
+                    decoration: _dec(l.village, req: true, hint: l.tr('દા.ત. જોટાણા / Jotana', 'e.g. Jotana')),
+                    validator: (v) => (v == null || v.trim().length < 2) ? 'Required' : null,
                   ),
                   const SizedBox(height: 14),
-                  ExpansionTile(
-                    title: Text(l.tr('વધારાની માહિતી (મરજિયાત)', 'Optional details'), style: const TextStyle(fontWeight: FontWeight.bold, color: kMaroon)),
-                    childrenPadding: const EdgeInsets.only(bottom: 12),
-                    children: [
-                      CheckboxListTile(value: _waSame, onChanged: (v) => setState(() => _waSame = v ?? true), title: Text(l.tr('વોટ્સએપ નંબર મોબાઇલ જેવો જ છે', 'WhatsApp same as mobile'))),
-                      if (!_waSame) ...[TextFormField(controller: _waCtrl, keyboardType: TextInputType.phone, decoration: _dec(l.whatsapp)), const SizedBox(height: 10)],
-                      TextFormField(controller: _birthPlaceCtrl, decoration: _dec(l.birthPlace)),
-                      const SizedBox(height: 10),
-                      TextFormField(controller: _cityCtrl, decoration: _dec(l.currentCity)),
-                      const SizedBox(height: 10),
-                      TextFormField(controller: _addrCtrl, maxLines: 2, decoration: _dec(l.currentAddress)),
-                      const SizedBox(height: 10),
-                      TextFormField(controller: _yobCtrl, keyboardType: TextInputType.number, decoration: _dec(l.yearOfBirth)),
-                      const SizedBox(height: 10),
-                      TextFormField(controller: _qualCtrl, decoration: _dec(l.qualification)),
-                      const SizedBox(height: 10),
-                      TextFormField(controller: _occCtrl, decoration: _dec(l.occupation)),
-                      const SizedBox(height: 10),
-                      TextFormField(controller: _emailCtrl, keyboardType: TextInputType.emailAddress, decoration: _dec(l.email)),
-                      const SizedBox(height: 10),
-                      TextFormField(controller: _noteCtrl, maxLines: 2, decoration: _dec(l.additionalNote)),
-                    ],
+                  MealSelectionCheckboxes(
+                    locale: l,
+                    mealTypes: _mealTypes,
+                    selectedCodes: _selectedMealCodes,
+                    onChanged: (next) => setState(() => _selectedMealCodes = next),
                   ),
                   const SizedBox(height: 16),
                   SizedBox(
@@ -520,7 +481,7 @@ class _QrCheckInScreenState extends State<QrCheckInScreen> {
           'હાજરી સફળતાપૂર્વક નોંધાઈ: ${_resolved!['registrationId']}',
           'Checked in: ${_resolved!['registrationId']}',
         );
-        _resolved = null;
+        _resolved = {..._resolved!, 'alreadyCheckedInToday': true};
       });
     } on ApiFailure catch (e) {
       HapticFeedback.heavyImpact();
@@ -573,13 +534,13 @@ class _QrCheckInScreenState extends State<QrCheckInScreen> {
                             const SizedBox(height: 8),
                             Text(_resolved!['fullName'].toString(), textAlign: TextAlign.center, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
                             const SizedBox(height: 6),
-                            Text('${_resolved!['schoolNameGu']} • Batch ${_resolved!['lastStudyYear']}', textAlign: TextAlign.center),
+                            Text('${_resolved!['schoolNameGu']} • Batch ${_resolved!['lastStudyYear'] ?? '—'}', textAlign: TextAlign.center),
                             const SizedBox(height: 10),
                             Text('Active Date: ${_resolved!['activeEventDate']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                            const SizedBox(height: 18),
+                            const SizedBox(height: 16),
                             SizedBox(
                               width: double.infinity,
-                              height: 54,
+                              height: 52,
                               child: FilledButton(
                                 style: FilledButton.styleFrom(
                                   backgroundColor: _resolved!['alreadyCheckedInToday'] == true ? Colors.amber.shade800 : Colors.green.shade700,
@@ -591,8 +552,27 @@ class _QrCheckInScreenState extends State<QrCheckInScreen> {
                                       : _resolveMethod == 'manual_flutter'
                                           ? l.tr('મેન્યુઅલ હાજરી મંજૂર કરો', 'Confirm Manual Check-in')
                                           : l.tr('હાજરી નોંધો (Confirm)', 'Confirm Check-in'),
-                                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                                 ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              width: double.infinity,
+                              height: 46,
+                              child: OutlinedButton.icon(
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => MealAllocationScreen(
+                                      locale: l,
+                                      api: widget.api,
+                                      initialRegistrationId: _resolved!['registrationId'].toString(),
+                                    ),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.restaurant_menu, color: kMaroon),
+                                label: Text(l.tr('ભોજન પાસ સંખ્યા ફાળવો', 'Allocate Meal Passes'), style: const TextStyle(color: kMaroon, fontWeight: FontWeight.bold)),
                               ),
                             ),
                             TextButton(onPressed: () => setState(() => _resolved = null), child: Text(l.tr('ફરી સ્કેન કરો', 'Scan Next'))),
@@ -637,8 +617,8 @@ class _QrCheckInScreenState extends State<QrCheckInScreen> {
 }
 
 /// Pre-registered alumni Quick Mobile Lookup:
-/// - Student mode (unauthenticated): issues/views QR pass only (attendance stays PENDING until volunteer approves).
-/// - Volunteer mode (authenticated staff): approves check-in immediately in 1 tap.
+/// - Student mode: MUST explicitly select person -> opens PreRegMealSelectionScreen -> saves meals -> shows QR.
+/// - Volunteer mode: approves attendance check-in immediately in 1 tap.
 class QuickMobileCheckInScreen extends StatefulWidget {
   final AppLocaleController locale;
   final ApiClient api;
@@ -662,6 +642,7 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
   bool _searched = false;
   String? _busyId;
   String _activeDate = '';
+  List<Map<String, dynamic>> _mealTypes = kFallbackMealTypes;
   List<Map<String, dynamic>> _matches = [];
   String? _error;
 
@@ -672,9 +653,11 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
     try {
       final data = await widget.api.post('/quick-checkin/lookup', {'mobile': mob}) as Map;
       final list = (data['matches'] as List? ?? []).cast<Map<String, dynamic>>();
+      final meals = (data['mealTypes'] as List? ?? []).cast<Map<String, dynamic>>();
       if (!mounted) return;
       setState(() {
         _activeDate = (data['activeEventDate'] ?? '').toString();
+        if (meals.isNotEmpty) _mealTypes = meals;
         _matches = list;
         _searched = true;
       });
@@ -691,18 +674,34 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
     }
   }
 
-  Future<void> _confirm(Map<String, dynamic> m) async {
+  Future<void> _handleAction(Map<String, dynamic> m) async {
     if (!_isOnline) return;
+    if (!widget.isVolunteerMode) {
+      // Exact Part 4 flow: explicit attendee selection -> Meal Selection BEFORE final QR!
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PreRegMealSelectionScreen(
+            locale: widget.locale,
+            api: widget.api,
+            match: m,
+            mealTypes: _mealTypes,
+            activeDate: _activeDate,
+          ),
+        ),
+      );
+      return;
+    }
+
     final id = m['id'].toString();
     setState(() { _busyId = id; _error = null; });
     try {
       final res = await widget.api.post('/quick-checkin/confirm', {
         'kind': m['kind'],
         'id': id,
-        'mode': widget.isVolunteerMode ? 'check_in' : 'pass_only',
+        'mode': 'check_in',
         if (_activeDate.isNotEmpty) 'eventDate': _activeDate,
       }) as Map;
-      final marked = res['attendanceMarked'] == true;
       HapticFeedback.mediumImpact();
       if (!mounted) return;
       setState(() {
@@ -713,7 +712,7 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
               'kind': 'registered',
               'id': res['id'],
               'registrationId': res['registrationId'],
-              'alreadyCheckedInToday': marked ? true : row['alreadyCheckedInToday'],
+              'alreadyCheckedInToday': true,
             };
           }
           return row;
@@ -731,7 +730,9 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
             qrPayloadUrl: (res['qrPayloadUrl'] ?? '').toString(),
             capabilityToken: res['capabilityToken']?.toString(),
             mobileVerified: false,
-            attendancePending: !marked && res['day1CheckedIn'] != true && res['day2CheckedIn'] != true,
+            attendancePending: false,
+            selectedMealCodes: (res['selectedMealCodes'] as List? ?? []).map((e) => e.toString()).toList(),
+            mealTypes: _mealTypes,
           ),
         ),
       );
@@ -756,7 +757,7 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
         title: Text(
           widget.isVolunteerMode
               ? l.tr('સ્વયંસેવક ચેક-ઇન (મોબાઇલ)', 'Volunteer Mobile Check-in')
-              : l.tr('મોબાઇલથી QR પાસ મેળવો', 'Get QR Pass by Mobile'),
+              : l.tr('પૂર્વ-નોંધાયેલ ચેક-ઇન', 'Pre-registered Check In'),
         ),
       ),
       body: Column(
@@ -773,8 +774,8 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
                           'For pre-registered alumni: search by mobile and approve check-in at the counter.',
                         )
                       : l.tr(
-                          'પૂર્વ-નોંધાયેલ ભૂતપૂર્વ વિદ્યાર્થીઓ માટે: મોબાઇલ નંબર દાખલ કરી QR પાસ મેળવો. સ્વયંસેવક સ્કેન કરશે ત્યારે હાજરી નોંધાશે.',
-                          'Enter your mobile number to get your QR pass. Attendance is marked when a volunteer scans or approves at the gate.',
+                          'મોબાઇલ નંબર દાખલ કરી તમારું નામ પસંદ કરો → ભોજન પાસ પસંદ કરો → QR પાસ મેળવો.',
+                          'Enter your mobile number, choose your name, select meals, then get your QR pass.',
                         ),
                   style: const TextStyle(fontSize: 13, color: Colors.black87),
                 ),
@@ -801,7 +802,7 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
                       child: FilledButton(
                         style: FilledButton.styleFrom(backgroundColor: kMaroon),
                         onPressed: (_searching || !_isOnline) ? null : _lookup,
-                        child: Text(_searching ? '...' : l.tr('શોધો', 'Find')),
+                        child: Text(_searching ? '...' : l.tr('ચેક ઇન', 'Check In')),
                       ),
                     ),
                   ],
@@ -846,7 +847,7 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
                     child: Text(
                       l.tr(
                         'આ નંબર પર ${_matches.length} નામો મળ્યા છે (પરિવારના સભ્યો). સાચું નામ પસંદ કરો.',
-                        '${_matches.length} records share this mobile number. Select the correct person.',
+                        '${_matches.length} records share this mobile number. Please select the correct person.',
                       ),
                       style: const TextStyle(fontSize: 12, color: Color(0xFF4A2B0D)),
                     ),
@@ -893,8 +894,8 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
                                     ? (already ? Colors.amber.shade800 : Colors.green.shade700)
                                     : kMaroon,
                               ),
-                              onPressed: ((widget.isVolunteerMode && already) || isBusy || !_isOnline) ? null : () => _confirm(m),
-                              icon: Icon(widget.isVolunteerMode ? Icons.check_circle_outline : Icons.qr_code_2),
+                              onPressed: ((widget.isVolunteerMode && already) || isBusy || !_isOnline) ? null : () => _handleAction(m),
+                              icon: Icon(widget.isVolunteerMode ? Icons.check_circle_outline : Icons.restaurant_menu),
                               label: Text(
                                 widget.isVolunteerMode
                                     ? (already
@@ -902,11 +903,7 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
                                         : isBusy
                                             ? '...'
                                             : l.tr('હાજરી મંજૂર કરો ($_activeDate)', 'Approve Check-in ($_activeDate)'))
-                                    : (isBusy
-                                        ? '...'
-                                        : already
-                                            ? l.tr('QR પાસ જુઓ (હાજર ✓)', 'View QR Pass (Checked In ✓)')
-                                            : l.tr('મારો QR પાસ મેળવો', 'Get My QR Pass')),
+                                    : l.tr('પસંદ કરો અને ભોજન પાસ પસંદ કરો →', 'Select & Choose Meals →'),
                               ),
                             ),
                           ),

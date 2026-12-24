@@ -60,3 +60,17 @@ export function maskPhone(e164OrRaw: string | null | undefined): string {
   if (clean.length <= 4) return '****';
   return `${clean.slice(0, Math.min(3, clean.length - 4))}${'*'.repeat(Math.max(4, clean.length - 7))}${clean.slice(-4)}`;
 }
+
+/**
+ * Strict validation for NEW event registrations & phone edits:
+ * - Indian numbers (+91 or bare 10-digit) must be valid Indian mobile numbers (starting 6–9, 10 digits).
+ * - International/NRI numbers with explicit country code (+1, +44, etc.) must pass libphonenumber-js validation.
+ * NOTE: Legacy Excel imports continue using normalizePhone() directly so historical raw values are never dropped.
+ */
+export function isValidRegistrationPhone(phone: NormalizedPhone): boolean {
+  if (!phone.e164 || !phone.isValid) return false;
+  if (phone.countryCode === '+91') {
+    return /^[6-9]\d{9}$/.test(phone.nationalDigits);
+  }
+  return true;
+}

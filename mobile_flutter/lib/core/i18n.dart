@@ -24,11 +24,26 @@ class AppLocaleController extends ChangeNotifier {
 
   String tr(String guText, String enText) => isGu ? guText : enText;
 
-  // All 13 canonical PRD Section 7 field labels
-  String get fullName => tr('પૂરું નામ', 'Full name');
+  // Simplified Registration fields (First Name, Mobile, School, Optional Year, Village)
+  String get firstName => tr('પ્રથમ નામ', 'First name');
+  String get fullName => tr('પ્રથમ નામ', 'First name');
   String get mobile => tr('મોબાઇલ નંબર', 'Mobile number');
   String get school => tr('શાળા / સંસ્થા', 'School / institute');
-  String get lastStudyYear => tr('અભ્યાસ પૂર્ણ કર્યાનું વર્ષ', 'Last study year');
+  String get lastStudyYear => tr('અભ્યાસ / પાસિંગ વર્ષ (મરજિયાત)', 'Year of study / passing year (optional)');
+  String get village => tr('ગામ', 'Village');
+
+  // Exact meal pass headings & instructions
+  String get mealHeading => tr('અમૃતપર્વ 2026 – ભોજન પાસ પસંદગી', 'Amrutparv 2026 – Meal Pass Selection');
+  String get mealInstruction => tr(
+        'આપને જે ભોજનના પાસ જોઈતા હોય તે પસંદ કરો. પસંદ કરેલા ભોજનના જરૂરી પાસ સંબંધિત કાઉન્ટર પરથી મેળવી લેવા.',
+        'Select the meal passes you need. Collect the required passes for selected meals from the respective counters.',
+      );
+  String get mealOptionalNote => tr(
+        'મરજિયાત — અહીં સંખ્યા દાખલ કરવાની નથી. સ્વયંસેવક QR સ્કેન કરીને સંખ્યા નક્કી કરશે.',
+        'Optional — no quantity needed here. Volunteers enter pass quantities after scanning your QR.',
+      );
+
+  // Retained legacy field getters
   String get whatsapp => tr('વોટ્સએપ નંબર', 'WhatsApp number');
   String get birthPlace => tr('જન્મસ્થળ / વતન', 'Birth / native place');
   String get currentCity => tr('હાલનું ગામ / શહેર', 'Current village / city');

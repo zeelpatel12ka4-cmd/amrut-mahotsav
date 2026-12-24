@@ -63,7 +63,7 @@ describe('Priority 1 — OpenAPI 3.1 parity & cwd-independent Swagger', () => {
     expect(spec.paths['/admin/settings/{key}']?.patch).toBeDefined();
     expect(spec.paths['/admin/imports/{id}/errors.xlsx']?.get).toBeDefined();
     const totalOps = Object.values(spec.paths).reduce((acc, p) => acc + Object.keys(p).length, 0);
-    expect(totalOps).toBe(46);
+    expect(totalOps).toBe(60);
   });
 
   it('serves Swagger UI /api/docs/ cleanly', async () => {

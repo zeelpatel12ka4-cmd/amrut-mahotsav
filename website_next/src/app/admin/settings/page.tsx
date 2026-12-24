@@ -26,9 +26,17 @@ interface CardCfg {
   showPhoto: false;
 }
 
+interface MealCfg {
+  maxQtyPerMeal: number;
+  selectionDeadline: string | null;
+  allowSelectionEdits: boolean;
+}
+
 export default function AdminSettingsPage() {
   const [eventCfg, setEventCfg] = useState<EventCfg | null>(null);
   const [cardCfg, setCardCfg] = useState<CardCfg | null>(null);
+  const [mealCfg, setMealCfg] = useState<MealCfg>({ maxQtyPerMeal: 10, selectionDeadline: null, allowSelectionEdits: true });
+  const [deadlineLocal, setDeadlineLocal] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -36,11 +44,27 @@ export default function AdminSettingsPage() {
       .then((items) => {
         const ec = items.find((i) => i.key === 'event_config')?.value as EventCfg | undefined;
         const cc = items.find((i) => i.key === 'id_card_layout')?.value as CardCfg | undefined;
+        const mc = items.find((i) => i.key === 'meal_config')?.value as MealCfg | undefined;
         if (ec) setEventCfg(ec);
         if (cc) setCardCfg(cc);
+        if (mc) {
+          setMealCfg(mc);
+          if (mc.selectionDeadline) setDeadlineLocal(mc.selectionDeadline.slice(0, 16));
+        }
       })
       .catch((e) => setMsg(e.message));
   }, []);
+
+  const saveMealCfg = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload = {
+      maxQtyPerMeal: Number(mealCfg.maxQtyPerMeal),
+      selectionDeadline: deadlineLocal ? new Date(deadlineLocal).toISOString() : null,
+      allowSelectionEdits: Boolean(mealCfg.allowSelectionEdits),
+    };
+    await apiRequest('/admin/settings/meal_config', { method: 'PATCH', body: JSON.stringify(payload) });
+    setMsg('Saved meal_config (audited — Super Admin only).');
+  };
 
   const saveEventCfg = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,6 +136,43 @@ export default function AdminSettingsPage() {
           <button type="submit" className="rounded-xl bg-[#6b1426] text-white px-4 py-2 text-xs font-bold">Save Card Layout</button>
         </form>
       )}
+
+      <form onSubmit={(e) => void saveMealCfg(e)} className="bg-white rounded-2xl border border-[#eadbc1] p-5 space-y-3 shadow-sm">
+        <h2 className="font-bold text-sm text-[#6b1426]">meal_config (Super Admin only)</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+          <label className="text-xs font-semibold">
+            Max Pass Quantity per Meal (Volunteer Limit)
+            <input
+              type="number"
+              min={1}
+              max={100}
+              required
+              value={mealCfg.maxQtyPerMeal}
+              onChange={(e) => setMealCfg({ ...mealCfg, maxQtyPerMeal: Number(e.target.value) })}
+              className="mt-1 w-full rounded-lg border border-[#d6c5a9] px-3 py-2"
+            />
+          </label>
+          <label className="text-xs font-semibold">
+            Meal Selection Deadline (leave blank = open)
+            <input
+              type="datetime-local"
+              value={deadlineLocal}
+              onChange={(e) => setDeadlineLocal(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-[#d6c5a9] px-3 py-2"
+            />
+          </label>
+          <label className="flex items-center gap-2 text-xs font-semibold sm:col-span-2">
+            <input
+              type="checkbox"
+              checked={mealCfg.allowSelectionEdits}
+              onChange={(e) => setMealCfg({ ...mealCfg, allowSelectionEdits: e.target.checked })}
+              className="accent-[#6b1426]"
+            />
+            Allow attendees to edit saved meal selections before deadline
+          </label>
+        </div>
+        <button type="submit" className="rounded-xl bg-[#6b1426] text-white px-4 py-2 text-xs font-bold">Save Meal Settings</button>
+      </form>
     </div>
   );
 }

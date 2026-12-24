@@ -1,7 +1,8 @@
 import { env } from '../config/env.js';
 import { getSupabaseAdmin } from '../config/supabase.js';
-import { normalizePhone, maskPhone } from '../utils/phone.js';
+import { normalizePhone, maskPhone, isValidRegistrationPhone } from '../utils/phone.js';
 import { normalizeNameForMatch, trimCollapseSpaces } from '../utils/normalize.js';
+import { mapMealRpcError } from '../utils/meals.js';
 import {
   deriveOverallDuplicateStatus,
   mergeAndScoreCandidates,
@@ -73,13 +74,17 @@ export async function createRegistration(
   if (opts.idempotencyKey && opts.idempotencyKey.trim()) {
     const { data: existingIdem } = await admin
       .from('event_registrations')
-      .select('id, registration_id, status, duplicate_review_status, mobile_verified, qr_tokens(status, token_encrypted)')
+      .select('id, registration_id, status, duplicate_review_status, mobile_verified, village, qr_tokens(status, token_encrypted), meal_selections(selected, meal_types(code, sort_order))')
       .eq('idempotency_key', opts.idempotencyKey.trim())
       .maybeSingle();
     if (existingIdem) {
       const activeQr = ((existingIdem.qr_tokens as { status: string; token_encrypted: string | null }[]) ?? [])
         .find((q) => q.status === 'active');
       const qrToken = activeQr?.token_encrypted ? decryptQrToken(activeQr.token_encrypted) : '';
+      const selRows = ((existingIdem.meal_selections as { selected: boolean; meal_types?: { code?: string; sort_order?: number } | null }[]) ?? [])
+        .filter((s) => s.selected && s.meal_types?.code)
+        .sort((a, b) => (a.meal_types?.sort_order ?? 0) - (b.meal_types?.sort_order ?? 0))
+        .map((s) => String(s.meal_types!.code));
       return {
         id: String(existingIdem.id),
         registrationId: String(existingIdem.registration_id),
@@ -87,6 +92,8 @@ export async function createRegistration(
         duplicateReviewStatus: String(existingIdem.duplicate_review_status),
         replayed: true,
         mobileVerified: Boolean(existingIdem.mobile_verified),
+        village: (existingIdem.village as string | null) ?? null,
+        selectedMealCodes: selRows,
         qrPayloadUrl: qrToken ? buildQrVerificationUrl(qrToken) : '',
         capabilityToken: signCapabilityToken(String(existingIdem.id)),
         duplicateWarnings: 0,
@@ -102,14 +109,20 @@ export async function createRegistration(
   }
 
   const phone = normalizePhone(input.mobile);
-  if (!phone.e164) {
-    throw Errors.badRequest('INVALID_PHONE', 'Please enter a valid mobile number with country code', 'કૃપા કરીને માન્ય મોબાઇલ નંબર દાખલ કરો.');
+  if (!isValidRegistrationPhone(phone)) {
+    throw Errors.badRequest(
+      'INVALID_PHONE',
+      'Please enter a valid 10-digit Indian mobile number (or valid international number with country code).',
+      'કૃપા કરીને માન્ય ૧૦ અંકનો ભારતીય મોબાઇલ નંબર (અથવા દેશ કોડ સાથે આંતરરાષ્ટ્રીય નંબર) દાખલ કરો.',
+    );
   }
 
+  const villageClean = trimCollapseSpaces(input.village);
   const whatsappRaw = input.whatsappSameAsMobile ? input.mobile : (input.whatsapp ?? null);
   const whatsappNorm = whatsappRaw ? normalizePhone(whatsappRaw) : null;
   const fullNameClean = trimCollapseSpaces(input.fullName);
   const fullNameNorm = normalizeNameForMatch(fullNameClean);
+  const lastStudyYearVal = input.lastStudyYear ?? null;
 
   // Determine authoritative source server-side (client can never spoof staff source!)
   const source = opts.staff
@@ -120,34 +133,42 @@ export async function createRegistration(
 
   // Fetch possible duplicate candidates by BOTH:
   //  (a) exact normalized mobile (catches shared family phones & repeat mobile entries)
-  //  (b) school_id + last_study_year OR normalized full_name (catches same person using a DIFFERENT phone!)
-  const schoolYearQuery = input.schoolId
+  //  (b) school_id + last_study_year (when year given) OR school_id + full_name_norm (when year is NULL)
+  const schoolYearQuery = input.schoolId && lastStudyYearVal !== null
     ? admin
         .from('event_registrations')
         .select('id, registration_id, full_name, mobile_e164, school_id, last_study_year, year_of_birth, status')
         .eq('school_id', input.schoolId)
-        .eq('last_study_year', input.lastStudyYear)
+        .eq('last_study_year', lastStudyYearVal)
         .neq('status', 'deactivated')
         .limit(30)
-    : admin
-        .from('event_registrations')
-        .select('id, registration_id, full_name, mobile_e164, school_id, last_study_year, year_of_birth, status')
-        .eq('full_name_norm', fullNameNorm)
-        .neq('status', 'deactivated')
-        .limit(20);
+    : input.schoolId
+      ? admin
+          .from('event_registrations')
+          .select('id, registration_id, full_name, mobile_e164, school_id, last_study_year, year_of_birth, status')
+          .eq('school_id', input.schoolId)
+          .eq('full_name_norm', fullNameNorm)
+          .neq('status', 'deactivated')
+          .limit(20)
+      : admin
+          .from('event_registrations')
+          .select('id, registration_id, full_name, mobile_e164, school_id, last_study_year, year_of_birth, status')
+          .eq('full_name_norm', fullNameNorm)
+          .neq('status', 'deactivated')
+          .limit(20);
 
   const [{ data: existingByPhone }, { data: existingBySchoolYear }, { data: refMatches }] = await Promise.all([
     admin
       .from('event_registrations')
       .select('id, registration_id, full_name, mobile_e164, school_id, last_study_year, year_of_birth, status')
-      .eq('mobile_e164', phone.e164)
+      .eq('mobile_e164', phone.e164!)
       .neq('status', 'deactivated')
       .limit(20),
     schoolYearQuery,
     admin
       .from('alumni_master')
       .select('id, full_name_raw, mobile_e164, school_id, last_study_year_num, year_of_birth_num')
-      .eq('mobile_e164', phone.e164)
+      .eq('mobile_e164', phone.e164!)
       .limit(20),
   ]);
 
@@ -155,11 +176,11 @@ export async function createRegistration(
     fullName: fullNameClean,
     mobileE164: phone.e164,
     schoolId: input.schoolId ?? null,
-    lastStudyYear: input.lastStudyYear,
+    lastStudyYear: lastStudyYearVal,
     yearOfBirth: input.yearOfBirth ?? null,
   };
 
-  const toRegCand = (r: { id: string; registration_id: string; full_name: string; mobile_e164: string; school_id: string | null; last_study_year: number; year_of_birth: number | null }) => ({
+  const toRegCand = (r: { id: string; registration_id: string; full_name: string; mobile_e164: string; school_id: string | null; last_study_year: number | null; year_of_birth: number | null }) => ({
     id: r.id,
     kind: 'event_registration' as const,
     registrationId: r.registration_id,
@@ -214,7 +235,7 @@ export async function createRegistration(
     status: s.status,
   }));
 
-  const { data: rpcRes, error } = await admin.rpc('create_event_registration', {
+  const { data: rpcRes, error } = await admin.rpc('create_registration_with_meals', {
     p_full_name: fullNameClean,
     p_full_name_norm: fullNameNorm,
     p_mobile_raw: phone.raw,
@@ -224,9 +245,10 @@ export async function createRegistration(
     p_whatsapp_e164: whatsappNorm?.e164 ?? null,
     p_school_id: input.schoolId ?? null,
     p_school_other_text: input.schoolOtherText ?? null,
-    p_last_study_year: input.lastStudyYear,
+    p_last_study_year: lastStudyYearVal,
+    p_village: villageClean,
     p_birth_place: input.birthPlace ?? null,
-    p_current_city: input.currentCity ?? null,
+    p_current_city: input.currentCity || villageClean,
     p_current_address: input.currentAddress ?? null,
     p_year_of_birth: input.yearOfBirth ?? null,
     p_qualification: input.qualification ?? null,
@@ -249,8 +271,14 @@ export async function createRegistration(
       ? 'possible_match'
       : overallDupStatus,
     p_initial_status: 'confirmed',
+    p_meal_codes: input.selectedMealCodes ?? [],
   });
-  if (error) throw error;
+  if (error) {
+    if (error.message && /MEAL|SELECTION_DEADLINE|SELECTION_EDITS/.test(error.message)) {
+      throw mapMealRpcError(error);
+    }
+    throw error;
+  }
 
   const regUuid = String(rpcRes.id);
   const regCode = String(rpcRes.registration_id);
@@ -275,6 +303,8 @@ export async function createRegistration(
     duplicateReviewStatus: String(rpcRes.duplicate_review_status),
     replayed: Boolean(rpcRes.replayed),
     mobileVerified: false,
+    village: villageClean,
+    selectedMealCodes: Array.isArray(rpcRes.selected_codes) ? (rpcRes.selected_codes as string[]) : [],
     qrPayloadUrl: buildQrVerificationUrl(returnedQr),
     capabilityToken,
     duplicateWarnings: scored.filter((s) => s.kind === 'event_registration').length,
@@ -393,13 +423,20 @@ export async function updateRegistration(
   }
   if (patch.mobile !== undefined) {
     const p = normalizePhone(patch.mobile);
-    if (!p.e164) throw Errors.badRequest('INVALID_PHONE', 'Invalid mobile number');
+    if (!isValidRegistrationPhone(p)) {
+      throw Errors.badRequest('INVALID_PHONE', 'Invalid mobile number');
+    }
     updates.mobile_raw = p.raw;
     updates.mobile_e164 = p.e164;
   }
   if (patch.schoolId !== undefined) updates.school_id = patch.schoolId;
   if (patch.schoolOtherText !== undefined) updates.school_other_text = patch.schoolOtherText;
   if (patch.lastStudyYear !== undefined) updates.last_study_year = patch.lastStudyYear;
+  if (patch.village !== undefined) {
+    const vClean = patch.village ? trimCollapseSpaces(patch.village) : null;
+    updates.village = vClean;
+    if (patch.currentCity === undefined && vClean) updates.current_city = vClean;
+  }
   if (patch.whatsapp !== undefined) {
     const wp = patch.whatsapp ? normalizePhone(patch.whatsapp) : null;
     updates.whatsapp_raw = patch.whatsapp;

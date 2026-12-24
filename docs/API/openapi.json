@@ -209,7 +209,7 @@
                 "properties": {
                   "fullName": {
                     "type": "string",
-                    "minLength": 2,
+                    "minLength": 1,
                     "maxLength": 150
                   },
                   "mobile": {
@@ -232,9 +232,43 @@
                     "maxLength": 150
                   },
                   "lastStudyYear": {
-                    "type": "integer",
-                    "minimum": 1930,
-                    "maximum": 2026
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1930,
+                        "maximum": 2026
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          ""
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "village": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 120
+                  },
+                  "selectedMealCodes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "d1_breakfast",
+                        "d1_lunch",
+                        "d1_dinner",
+                        "d2_breakfast",
+                        "d2_lunch",
+                        "d2_dinner"
+                      ]
+                    },
+                    "maxItems": 6,
+                    "default": []
                   },
                   "whatsappSameAsMobile": {
                     "type": "boolean"
@@ -337,7 +371,7 @@
                 "required": [
                   "fullName",
                   "mobile",
-                  "lastStudyYear"
+                  "village"
                 ],
                 "additionalProperties": false
               }
@@ -417,7 +451,7 @@
                 "properties": {
                   "fullName": {
                     "type": "string",
-                    "minLength": 2,
+                    "minLength": 1,
                     "maxLength": 150
                   },
                   "mobile": {
@@ -440,9 +474,30 @@
                     "maxLength": 150
                   },
                   "lastStudyYear": {
-                    "type": "integer",
-                    "minimum": 1930,
-                    "maximum": 2026
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1930,
+                        "maximum": 2026
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          ""
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "village": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 2,
+                    "maxLength": 120
                   },
                   "whatsapp": {
                     "type": [
@@ -1742,6 +1797,14 @@
                     "type": "string",
                     "format": "uuid"
                   },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "pass_only",
+                      "check_in"
+                    ],
+                    "default": "pass_only"
+                  },
                   "eventDate": {
                     "type": "string",
                     "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
@@ -1760,12 +1823,32 @@
                     ],
                     "minimum": 1930,
                     "maximum": 2026
+                  },
+                  "selectedMealCodes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "d1_breakfast",
+                        "d1_lunch",
+                        "d1_dinner",
+                        "d2_breakfast",
+                        "d2_lunch",
+                        "d2_dinner"
+                      ]
+                    },
+                    "maxItems": 6
+                  },
+                  "mealSelectionsSubmitted": {
+                    "type": "boolean",
+                    "default": false
                   }
                 },
                 "required": [
                   "kind",
                   "id"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -1794,6 +1877,559 @@
         "responses": {
           "200": {
             "description": "Success envelope"
+          }
+        }
+      }
+    },
+    "/meals/types": {
+      "get": {
+        "summary": "Public catalog of 6 canonical meal options and meal config copy",
+        "tags": [
+          "Meals"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          }
+        }
+      }
+    },
+    "/registrations/{id}/meals": {
+      "get": {
+        "summary": "View attendee 6-meal selections/allocations/issuances (owner token or staff)",
+        "tags": [
+          "Meals"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          }
+        }
+      },
+      "put": {
+        "summary": "Save attendee 6-meal checkbox preferences (no qty)",
+        "tags": [
+          "Meals"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "selectedMealCodes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "d1_breakfast",
+                        "d1_lunch",
+                        "d1_dinner",
+                        "d2_breakfast",
+                        "d2_lunch",
+                        "d2_dinner"
+                      ]
+                    },
+                    "maxItems": 6
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "web",
+                      "flutter",
+                      "admin"
+                    ],
+                    "default": "web"
+                  }
+                },
+                "required": [
+                  "selectedMealCodes"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved"
+          }
+        }
+      }
+    },
+    "/meals/allocations": {
+      "post": {
+        "summary": "Volunteer enters pass quantities for selected meals only (desk optional)",
+        "tags": [
+          "Meals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "registrationUuid": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "allocations": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "mealCode": {
+                          "type": "string",
+                          "enum": [
+                            "d1_breakfast",
+                            "d1_lunch",
+                            "d1_dinner",
+                            "d2_breakfast",
+                            "d2_lunch",
+                            "d2_dinner"
+                          ]
+                        },
+                        "quantity": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 100
+                        }
+                      },
+                      "required": [
+                        "mealCode",
+                        "quantity"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "maxItems": 6
+                  },
+                  "deskCounterId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "registrationUuid",
+                  "allocations"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "400": {
+            "description": "Validation error"
+          }
+        }
+      }
+    },
+    "/meals/counters": {
+      "get": {
+        "summary": "List 6 meal distribution counters with assignedToMe flag",
+        "tags": [
+          "Meals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          }
+        }
+      }
+    },
+    "/admin/meal-counters": {
+      "post": {
+        "summary": "Create meal distribution counter (Admin / Super Admin)",
+        "tags": [
+          "Meals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 24
+                  },
+                  "mealTypeId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 120
+                  },
+                  "location": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 150
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "inactive"
+                    ],
+                    "default": "active"
+                  }
+                },
+                "required": [
+                  "code",
+                  "mealTypeId",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "400": {
+            "description": "Validation error"
+          }
+        }
+      }
+    },
+    "/admin/meal-counters/{id}": {
+      "patch": {
+        "summary": "Update meal distribution counter",
+        "tags": [
+          "Meals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 120
+                  },
+                  "location": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 150
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "inactive"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated"
+          }
+        }
+      }
+    },
+    "/admin/meal-counters/{id}/assignments": {
+      "put": {
+        "summary": "Assign volunteers to a meal counter",
+        "tags": [
+          "Meals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "volunteerIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "volunteerIds"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated"
+          }
+        }
+      }
+    },
+    "/meals/issuances": {
+      "post": {
+        "summary": "Issue physical meal passes at assigned counter (FOR UPDATE atomic)",
+        "tags": [
+          "Meals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "registrationUuid": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "mealCounterId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "issueQty": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  },
+                  "note": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "registrationUuid",
+                  "mealCounterId",
+                  "issueQty"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "400": {
+            "description": "Validation error"
+          }
+        }
+      }
+    },
+    "/meals/issuances/history": {
+      "get": {
+        "summary": "Counter issuance history (volunteers see assigned counters only)",
+        "tags": [
+          "Meals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          }
+        }
+      }
+    },
+    "/admin/meals/summary": {
+      "get": {
+        "summary": "Six-meal summary dashboard with filters",
+        "tags": [
+          "Meals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          }
+        }
+      }
+    },
+    "/admin/meals/registrations": {
+      "get": {
+        "summary": "Registration-wise meal selection/allocation/issuance table",
+        "tags": [
+          "Meals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          }
+        }
+      }
+    },
+    "/admin/meals/reports": {
+      "get": {
+        "summary": "Counter-wise and volunteer-wise meal performance reports",
+        "tags": [
+          "Meals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          }
+        }
+      }
+    },
+    "/admin/meals/export": {
+      "post": {
+        "summary": "Export filtered meal reports as XLSX or CSV",
+        "tags": [
+          "Meals"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reportType": {
+                    "type": "string",
+                    "enum": [
+                      "summary",
+                      "selections",
+                      "allocations",
+                      "issuances",
+                      "counters",
+                      "volunteers"
+                    ]
+                  },
+                  "format": {
+                    "type": "string",
+                    "enum": [
+                      "xlsx",
+                      "csv"
+                    ],
+                    "default": "xlsx"
+                  },
+                  "eventDate": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "mealCode": {
+                    "type": "string",
+                    "enum": [
+                      "d1_breakfast",
+                      "d1_lunch",
+                      "d1_dinner",
+                      "d2_breakfast",
+                      "d2_lunch",
+                      "d2_dinner"
+                    ]
+                  },
+                  "schoolId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "village": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "counterId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "volunteerId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "reportType"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success envelope"
+          },
+          "400": {
+            "description": "Validation error"
           }
         }
       }

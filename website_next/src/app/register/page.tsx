@@ -3,10 +3,17 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import QRCode from 'qrcode';
-import { ArrowLeft, CheckCircle2, Download, Search, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Download, AlertTriangle, Utensils } from 'lucide-react';
 import { useI18n } from '@/i18n/context';
 import { LangToggle } from '@/components/LangToggle';
-import { API_BASE, apiRequest, ApiError, type PublicConfig } from '@/lib/api';
+import { MealSelectionGrid } from '@/components/MealSelectionGrid';
+import {
+  API_BASE,
+  FALLBACK_MEAL_TYPES,
+  apiRequest,
+  ApiError,
+  type PublicConfig,
+} from '@/lib/api';
 
 interface RegResult {
   id: string;
@@ -15,44 +22,24 @@ interface RegResult {
   capabilityToken: string;
   mobileVerified: boolean;
   duplicateWarnings: number;
-}
-
-interface RefMatch {
-  alumniId: string;
-  fullName: string;
-  maskedMobile: string;
-  schoolId: string | null;
-  schoolRaw: string | null;
-  lastStudyYear: number | null;
-  yearOfBirth: number | null;
-  birthPlace: string | null;
-  currentCity: string | null;
-  qualification: string | null;
-  occupation: string | null;
+  village?: string;
+  selectedMealCodes?: string[];
 }
 
 export default function RegisterPage() {
   const { locale, t } = useI18n();
+  const isGu = locale === 'gu';
   const [config, setConfig] = useState<PublicConfig | null>(null);
-  const [fullName, setFullName] = useState('');
+
+  // Simplified 5-field New Registration Form + 6 Meal Checkboxes (NO qty inputs, NO photo!)
+  const [firstName, setFirstName] = useState('');
   const [mobile, setMobile] = useState('');
   const [schoolId, setSchoolId] = useState('');
   const [schoolOther, setSchoolOther] = useState('');
   const [lastStudyYear, setLastStudyYear] = useState('');
-  const [whatsappSame, setWhatsappSame] = useState(true);
-  const [whatsapp, setWhatsapp] = useState('');
-  const [birthPlace, setBirthPlace] = useState('');
-  const [currentCity, setCurrentCity] = useState('');
-  const [currentAddress, setCurrentAddress] = useState('');
-  const [yearOfBirth, setYearOfBirth] = useState('');
-  const [qualification, setQualification] = useState('');
-  const [occupation, setOccupation] = useState('');
-  const [email, setEmail] = useState('');
-  const [additionalNote, setAdditionalNote] = useState('');
-  const [matchedAlumniId, setMatchedAlumniId] = useState<string | null>(null);
+  const [village, setVillage] = useState('');
+  const [selectedMealCodes, setSelectedMealCodes] = useState<string[]>([]);
 
-  const [refMatches, setRefMatches] = useState<RefMatch[]>([]);
-  const [refBusy, setRefBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [duplicateConflict, setDuplicateConflict] = useState<{ existingRegistrationId?: string; message: string } | null>(null);
@@ -64,79 +51,60 @@ export default function RegisterPage() {
     apiRequest<PublicConfig>('/config/public').then(setConfig).catch(() => undefined);
   }, []);
 
-  const handleReferenceLookup = async () => {
-    if (mobile.trim().length < 6) return;
-    setRefBusy(true);
-    setError(null);
-    try {
-      const data = await apiRequest<{ matches: RefMatch[] }>('/reference/lookup', {
-        method: 'POST',
-        body: JSON.stringify({ mobile, fullName: fullName || undefined }),
-      });
-      setRefMatches(data.matches);
-    } catch (e) {
-      setError(e instanceof ApiError ? (locale === 'gu' ? e.messageGu ?? e.message : e.message) : 'Lookup failed');
-    } finally {
-      setRefBusy(false);
-    }
-  };
-
-  const applyPrefill = (m: RefMatch) => {
-    setFullName(m.fullName || fullName);
-    if (m.schoolId) setSchoolId(m.schoolId);
-    else if (m.schoolRaw) { setSchoolId('OTHER'); setSchoolOther(m.schoolRaw); }
-    if (m.lastStudyYear) setLastStudyYear(String(m.lastStudyYear));
-    if (m.yearOfBirth) setYearOfBirth(String(m.yearOfBirth));
-    if (m.birthPlace) setBirthPlace(m.birthPlace);
-    if (m.currentCity) setCurrentCity(m.currentCity);
-    if (m.qualification) setQualification(m.qualification);
-    if (m.occupation) setOccupation(m.occupation);
-    setMatchedAlumniId(m.alumniId);
-    setRefMatches([]);
-  };
+  const mealTypes = config?.mealTypes && config.mealTypes.length > 0 ? config.mealTypes : FALLBACK_MEAL_TYPES;
 
   const submitForm = async (confirmDistinct = false) => {
-    setSubmitting(true);
     setError(null);
     setDuplicateConflict(null);
+    const nameTrim = firstName.trim();
+    const villageTrim = village.trim();
+    if (!nameTrim) {
+      setError(isGu ? 'પ્રથમ નામ દાખલ કરો.' : 'First name is required.');
+      return;
+    }
+    if (villageTrim.length < 2) {
+      setError(isGu ? 'ગામનું નામ દાખલ કરો.' : 'Village is required.');
+      return;
+    }
+    const yearTrim = lastStudyYear.trim();
+    const parsedYear = yearTrim ? Number(yearTrim) : null;
+    if (parsedYear !== null && (!Number.isInteger(parsedYear) || parsedYear < 1930 || parsedYear > 2026)) {
+      setError(isGu ? 'અભ્યાસ વર્ષ ૧૯૩૦ થી ૨૦૨૬ વચ્ચે દાખલ કરો (અથવા ખાલી રાખો).' : 'Passing year must be between 1930 and 2026 (or leave blank).');
+      return;
+    }
+
+    setSubmitting(true);
     try {
       const isOther = schoolId === 'OTHER' || !schoolId;
       const res = await apiRequest<RegResult>('/registrations', {
         method: 'POST',
         idempotencyKey: confirmDistinct ? `${idemKey}-distinct` : idemKey,
         body: JSON.stringify({
-          fullName,
-          mobile,
+          fullName: nameTrim,
+          mobile: mobile.trim(),
           schoolId: isOther ? null : schoolId,
-          schoolOtherText: isOther ? schoolOther : null,
-          lastStudyYear: Number(lastStudyYear),
-          whatsappSameAsMobile: whatsappSame,
-          whatsapp: whatsappSame ? null : whatsapp || null,
-          birthPlace: birthPlace || null,
-          currentCity: currentCity || null,
-          currentAddress: currentAddress || null,
-          yearOfBirth: yearOfBirth ? Number(yearOfBirth) : null,
-          qualification: qualification || null,
-          occupation: occupation || null,
-          email: email || '',
-          additionalNote: additionalNote || null,
+          schoolOtherText: isOther ? schoolOther.trim() : null,
+          lastStudyYear: parsedYear,
+          village: villageTrim,
+          selectedMealCodes,
           channel: 'web',
-          matchedAlumniId,
           confirmDistinctFromDuplicate: confirmDistinct,
         }),
       });
       setResult(res);
-      const dataUrl = await QRCode.toDataURL(res.qrPayloadUrl, { width: 260, margin: 1 });
-      setQrDataUrl(dataUrl);
+      if (res.qrPayloadUrl) {
+        const dataUrl = await QRCode.toDataURL(res.qrPayloadUrl, { width: 260, margin: 1 });
+        setQrDataUrl(dataUrl);
+      }
     } catch (e) {
       if (e instanceof ApiError && e.code === 'POSSIBLE_DUPLICATE_FOUND') {
         const d = (e.details ?? {}) as { existingRegistrationId?: string };
         setDuplicateConflict({
           existingRegistrationId: d.existingRegistrationId,
-          message: locale === 'gu' ? e.messageGu ?? e.message : e.message,
+          message: isGu ? e.messageGu ?? e.message : e.message,
         });
       } else {
-        setError(e instanceof ApiError ? (locale === 'gu' ? e.messageGu ?? e.message : e.message) : 'Submission failed');
+        setError(e instanceof ApiError ? (isGu ? e.messageGu ?? e.message : e.message) : (isGu ? 'નોંધણી નિષ્ફળ ગઈ. ફરી પ્રયાસ કરો.' : 'Submission failed. Please retry.'));
       }
     } finally {
       setSubmitting(false);
@@ -145,6 +113,9 @@ export default function RegisterPage() {
 
   if (result) {
     const pdfHref = `${API_BASE}/registrations/${encodeURIComponent(result.id)}/id-card.pdf?token=${encodeURIComponent(result.capabilityToken)}`;
+    const savedCodes = result.selectedMealCodes ?? selectedMealCodes;
+    const savedMeals = mealTypes.filter((m) => savedCodes.includes(m.code));
+
     return (
       <main className="min-h-screen bg-[#faf4ea] p-4 sm:p-8 flex items-center justify-center">
         <div className="max-w-md w-full bg-white rounded-3xl border border-[#dfb85d] shadow-lg overflow-hidden">
@@ -157,10 +128,33 @@ export default function RegisterPage() {
             <div className="inline-block rounded-lg bg-[#f6ebd1] border border-[#d7b159] px-5 py-2 font-bold text-[#6b1426] text-lg tracking-wider">
               {result.registrationId}
             </div>
-            <p className="font-bold text-lg">{fullName}</p>
+            <div>
+              <p className="font-bold text-lg text-[#3d0b16]">{firstName.trim()}</p>
+              <p className="text-xs text-[#6a5256]">
+                {result.village ?? village.trim()}
+                {lastStudyYear.trim() ? ` • ${lastStudyYear.trim()}` : ''}
+              </p>
+            </div>
             {qrDataUrl && (
               <img src={qrDataUrl} alt="Event Entry QR Pass" className="mx-auto w-48 h-48 rounded-xl border border-[#e5d5bc] p-2 bg-white" />
             )}
+            <div className="rounded-xl bg-[#fffaf0] border border-[#eadbc1] p-3 text-left text-xs space-y-1">
+              <div className="flex items-center gap-1.5 font-bold text-[#6b1426]">
+                <Utensils className="w-3.5 h-3.5" />
+                <span>{isGu ? 'પસંદ કરેલ ભોજન પાસ' : 'Selected Meal Preferences'}</span>
+              </div>
+              {savedMeals.length === 0 ? (
+                <p className="text-[#6a5256]">{isGu ? 'કોઈ ભોજન પસંદ કરેલ નથી.' : 'No meals selected.'}</p>
+              ) : (
+                <ul className="list-disc pl-4 space-y-0.5 text-[#3d0b16]">
+                  {savedMeals.map((m) => (
+                    <li key={m.code}>
+                      {m.event_date === '2026-12-26' ? (isGu ? '26 ડિસે.' : '26 Dec') : (isGu ? '27 ડિસે.' : '27 Dec')} — {isGu ? m.name_gu : m.name_en}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
             <p className="text-xs text-[#6a5256]">
               {result.mobileVerified ? 'Verified mobile contact.' : t.unverifiedMobile}
             </p>
@@ -203,7 +197,7 @@ export default function RegisterPage() {
           onSubmit={(e) => { e.preventDefault(); void submitForm(false); }}
           className="bg-white rounded-2xl border border-[#e5d5bc] shadow-sm p-5 sm:p-7 space-y-5"
         >
-          <div className="flex items-center justify-between border-b border-[#f0e5d2] pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f0e5d2] pb-3">
             <h1 className="text-xl font-bold text-[#3d0b16]">{t.ctaRegister}</h1>
             <span className="text-xs text-[#6a5256]">{t.noPhotoNote}</span>
           </div>
@@ -234,58 +228,36 @@ export default function RegisterPage() {
             </div>
           )}
 
-          {/* Required 4 fields */}
+          {/* Final 5 Simplified Fields */}
           <div className="space-y-4">
             <label className="block">
-              <span className="text-sm font-semibold">{t.fields.fullName} <span className="text-red-700">*</span></span>
+              <span className="text-sm font-semibold">{t.fields.firstName ?? t.fields.fullName} <span className="text-red-700">*</span></span>
               <input
                 required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
                 className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-[#6b1426]"
-                placeholder="Ex. Patel Rameshbhai / પટેલ રમેશભાઈ"
+                placeholder={isGu ? 'દા.ત. રમેશ / Ramesh' : 'e.g. Ramesh / રમેશ'}
               />
             </label>
 
             <div>
               <label className="block">
                 <span className="text-sm font-semibold">{t.fields.mobile} <span className="text-red-700">*</span></span>
-                <div className="mt-1 flex gap-2">
-                  <input
-                    required
-                    type="tel"
-                    value={mobile}
-                    onChange={(e) => setMobile(e.target.value)}
-                    className="flex-1 rounded-xl border border-[#d6c5a9] px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-[#6b1426]"
-                    placeholder="+91 98765 43210"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleReferenceLookup()}
-                    disabled={refBusy}
-                    className="inline-flex items-center gap-1 rounded-xl border border-[#6b1426] text-[#6b1426] px-3 text-xs font-semibold hover:bg-[#faf4ea] shrink-0"
-                  >
-                    <Search className="w-3.5 h-3.5" />
-                    {refBusy ? '...' : 'Prefill'}
-                  </button>
-                </div>
+                <input
+                  required
+                  type="tel"
+                  value={mobile}
+                  onChange={(e) => setMobile(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-[#6b1426]"
+                  placeholder="+91 98765 43210"
+                />
               </label>
-              {!config?.otpEnabled && <p className="mt-1 text-[11px] text-[#7a5c54]">{t.unverifiedMobile}</p>}
-              {refMatches.length > 0 && (
-                <div className="mt-2 rounded-xl border border-[#dfb85d] bg-[#fffaf0] p-3 space-y-2">
-                  <p className="text-xs font-semibold text-[#6b1426]">Past alumni matches (reference only — click to prefill):</p>
-                  {refMatches.map((m) => (
-                    <button
-                      key={m.alumniId}
-                      type="button"
-                      onClick={() => applyPrefill(m)}
-                      className="w-full text-left rounded-lg bg-white border border-[#eadbc1] px-3 py-2 text-xs hover:bg-[#f6ebd1]"
-                    >
-                      <span className="font-bold">{m.fullName}</span> • {m.schoolRaw ?? '—'} ({m.lastStudyYear ?? '—'}) • {m.maskedMobile}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <p className="mt-1 text-[11px] text-[#7a5c54]">
+                {isGu
+                  ? 'પરિવારના સભ્યો માટે સમાન મોબાઇલ નંબર માન્ય છે. NRI નંબર માટે દેશ કોડ (+1, +44) સાથે લખો.'
+                  : 'Shared family mobile numbers are allowed. For NRI numbers include country code (e.g. +1, +44).'}
+              </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -299,23 +271,22 @@ export default function RegisterPage() {
                 >
                   <option value="">-- Select / પસંદ કરો --</option>
                   {(config?.schools ?? []).map((s) => (
-                    <option key={s.id} value={s.id}>{locale === 'gu' ? s.name_gu : s.name_en}</option>
+                    <option key={s.id} value={s.id}>{isGu ? s.name_gu : s.name_en}</option>
                   ))}
                   <option value="OTHER">Other / અન્ય</option>
                 </select>
               </label>
 
               <label className="block">
-                <span className="text-sm font-semibold">{t.fields.lastStudyYear} <span className="text-red-700">*</span></span>
+                <span className="text-sm font-semibold">{t.fields.lastStudyYear}</span>
                 <input
-                  required
                   type="number"
                   min={1930}
                   max={2026}
                   value={lastStudyYear}
                   onChange={(e) => setLastStudyYear(e.target.value)}
                   className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-[#6b1426]"
-                  placeholder="2005"
+                  placeholder={isGu ? 'દા.ત. 2005 (મરજિયાત)' : 'e.g. 2005 (optional)'}
                 />
               </label>
             </div>
@@ -331,60 +302,27 @@ export default function RegisterPage() {
                 />
               </label>
             )}
+
+            <label className="block">
+              <span className="text-sm font-semibold">{t.fields.village ?? 'Village'} <span className="text-red-700">*</span></span>
+              <input
+                required
+                value={village}
+                onChange={(e) => setVillage(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-[#6b1426]"
+                placeholder={isGu ? 'દા.ત. જોટાણા / Jotana' : 'e.g. Jotana / જોટાણા'}
+              />
+            </label>
           </div>
 
-          {/* Optional 9 fields */}
-          <fieldset className="border-t border-[#f0e5d2] pt-4 space-y-4">
-            <legend className="text-sm font-bold text-[#6b1426] pr-2">{t.optionalSection}</legend>
-
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={whatsappSame} onChange={(e) => setWhatsappSame(e.target.checked)} className="w-4 h-4 accent-[#6b1426]" />
-              {t.fields.whatsappSame}
-            </label>
-            {!whatsappSame && (
-              <label className="block">
-                <span className="text-sm font-semibold">{t.fields.whatsapp}</span>
-                <input value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5" />
-              </label>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <label className="block">
-                <span className="text-sm font-semibold">{t.fields.birthPlace}</span>
-                <input value={birthPlace} onChange={(e) => setBirthPlace(e.target.value)} className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5" />
-              </label>
-              <label className="block">
-                <span className="text-sm font-semibold">{t.fields.currentCity}</span>
-                <input value={currentCity} onChange={(e) => setCurrentCity(e.target.value)} className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5" />
-              </label>
-              <label className="block">
-                <span className="text-sm font-semibold">{t.fields.yearOfBirth}</span>
-                <input type="number" min={1900} max={2026} value={yearOfBirth} onChange={(e) => setYearOfBirth(e.target.value)} className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5" />
-              </label>
-              <label className="block">
-                <span className="text-sm font-semibold">{t.fields.qualification}</span>
-                <input value={qualification} onChange={(e) => setQualification(e.target.value)} className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5" />
-              </label>
-              <label className="block">
-                <span className="text-sm font-semibold">{t.fields.occupation}</span>
-                <input value={occupation} onChange={(e) => setOccupation(e.target.value)} className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5" />
-              </label>
-              <label className="block">
-                <span className="text-sm font-semibold">{t.fields.email}</span>
-                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5" />
-              </label>
-            </div>
-
-            <label className="block">
-              <span className="text-sm font-semibold">{t.fields.currentAddress}</span>
-              <textarea rows={2} value={currentAddress} onChange={(e) => setCurrentAddress(e.target.value)} className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5" />
-            </label>
-
-            <label className="block">
-              <span className="text-sm font-semibold">{t.fields.additionalNote}</span>
-              <textarea rows={2} value={additionalNote} onChange={(e) => setAdditionalNote(e.target.value)} className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5" />
-            </label>
-          </fieldset>
+          {/* Six Meal Pass Checkboxes (NO quantity fields!) */}
+          <MealSelectionGrid
+            locale={locale}
+            mealTypes={mealTypes}
+            mealCopy={config?.mealCopy}
+            selectedCodes={selectedMealCodes}
+            onChange={setSelectedMealCodes}
+          />
 
           <button
             type="submit"

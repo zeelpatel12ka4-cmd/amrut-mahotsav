@@ -12,7 +12,8 @@ interface StudentRow {
   mobile_verified: boolean;
   school_id: string | null;
   school_other_text: string | null;
-  last_study_year: number;
+  last_study_year: number | null;
+  village: string | null;
   current_city: string | null;
   source: string;
   status: string;
@@ -59,8 +60,8 @@ export default function AdminStudentsPage() {
     setFormMobile(r.mobile_e164);
     setFormSchoolId(r.school_id ?? (r.school_other_text ? 'OTHER' : ''));
     setFormSchoolOther(r.school_other_text ?? '');
-    setFormYear(String(r.last_study_year));
-    setFormCity(r.current_city ?? '');
+    setFormYear(r.last_study_year ? String(r.last_study_year) : '');
+    setFormCity(r.village ?? r.current_city ?? '');
     setFormReason('');
     setModalMode('edit');
   };
@@ -79,8 +80,9 @@ export default function AdminStudentsPage() {
             mobile: formMobile,
             schoolId: isOther ? null : formSchoolId,
             schoolOtherText: isOther ? formSchoolOther : null,
-            lastStudyYear: Number(formYear),
-            currentCity: formCity || null,
+            lastStudyYear: formYear.trim() ? Number(formYear) : null,
+            village: formCity.trim(),
+            selectedMealCodes: [],
             channel: 'web',
             confirmDistinctFromDuplicate: true,
           }),
@@ -94,8 +96,8 @@ export default function AdminStudentsPage() {
             mobile: formMobile,
             schoolId: isOther ? null : formSchoolId,
             schoolOtherText: isOther ? formSchoolOther : null,
-            lastStudyYear: Number(formYear),
-            currentCity: formCity || null,
+            lastStudyYear: formYear.trim() ? Number(formYear) : null,
+            village: formCity.trim() || null,
             reason: formReason || 'Admin portal edit',
           }),
         });
@@ -161,7 +163,7 @@ export default function AdminStudentsPage() {
         <table className="w-full text-sm">
           <thead className="bg-[#f6ebd1] text-left text-xs text-[#3d0b16]">
             <tr>
-              <th className="p-3">Reg ID</th><th>Full Name</th><th>Mobile</th><th>School</th><th>Year</th><th>Source</th><th>Dup Status</th><th>Status</th><th className="p-3">Actions</th>
+              <th className="p-3">Reg ID</th><th>First Name</th><th>Mobile</th><th>School</th><th>Year</th><th>Village</th><th>Source</th><th>Status</th><th className="p-3">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#f2e8da]">
@@ -171,9 +173,9 @@ export default function AdminStudentsPage() {
                 <td className="font-medium">{r.full_name}</td>
                 <td className="text-xs font-mono">{r.mobile_e164}</td>
                 <td className="text-xs">{r.schools?.name_gu ?? r.school_other_text ?? 'Other'}</td>
-                <td className="text-xs">{r.last_study_year}</td>
+                <td className="text-xs">{r.last_study_year ?? '—'}</td>
+                <td className="text-xs">{r.village ?? r.current_city ?? '—'}</td>
                 <td className="text-xs text-[#6a5256]">{r.source}</td>
-                <td className="text-xs">{r.duplicate_review_status}</td>
                 <td className="text-xs">{r.status}</td>
                 <td className="p-3 flex gap-1.5">
                   <button type="button" title="Edit Details" onClick={() => openEdit(r)} className="p-1.5 rounded-lg border border-[#d6c5a9] hover:bg-[#f6ebd1]"><Pencil className="w-3.5 h-3.5" /></button>
@@ -197,7 +199,7 @@ export default function AdminStudentsPage() {
               <h2 className="font-bold text-lg text-[#3d0b16]">{modalMode === 'add' ? 'Add Registration Manually' : `Edit ${editing?.registration_id}`}</h2>
               <button type="button" onClick={() => setModalMode(null)}><X className="w-4 h-4" /></button>
             </div>
-            <input required placeholder="Full Name *" value={formName} onChange={(e) => setFormName(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
+            <input required placeholder="First Name *" value={formName} onChange={(e) => setFormName(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
             <input required placeholder="Mobile *" value={formMobile} onChange={(e) => setFormMobile(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
             <select required value={formSchoolId} onChange={(e) => setFormSchoolId(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm bg-white">
               <option value="">Select School *</option>
@@ -208,8 +210,8 @@ export default function AdminStudentsPage() {
               <input required placeholder="Other School Name *" value={formSchoolOther} onChange={(e) => setFormSchoolOther(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
             )}
             <div className="grid grid-cols-2 gap-2">
-              <input required type="number" min={1930} max={2026} placeholder="Last Study Year *" value={formYear} onChange={(e) => setFormYear(e.target.value)} className="rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
-              <input placeholder="Current City" value={formCity} onChange={(e) => setFormCity(e.target.value)} className="rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
+              <input type="number" min={1930} max={2026} placeholder="Year (optional)" value={formYear} onChange={(e) => setFormYear(e.target.value)} className="rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
+              <input required placeholder="Village *" value={formCity} onChange={(e) => setFormCity(e.target.value)} className="rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
             </div>
             {modalMode === 'edit' && (
               <input placeholder="Audit Reason (e.g., typo fix)" value={formReason} onChange={(e) => setFormReason(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />

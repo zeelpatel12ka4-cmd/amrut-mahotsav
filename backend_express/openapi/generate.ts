@@ -12,6 +12,13 @@ import {
   EventConfigSettingSchema,
   ExportRequestSchema,
   LoginSchema,
+  MealAllocationsSchema,
+  MealCounterAssignmentsSchema,
+  MealCounterSchema,
+  MealCounterUpdateSchema,
+  MealExportRequestSchema,
+  MealIssuanceSchema,
+  MealSelectionsUpdateSchema,
   OfflineReconcileSchema,
   QrRegenerateSchema,
   QuickCheckInConfirmSchema,
@@ -104,6 +111,22 @@ registerGet('/admin/audit', 'Immutable audit log history', true, 'Audit');
 registerPost('/quick-checkin/lookup', 'Lookup registered + pre-registered Excel alumni by mobile number', QuickCheckInLookupSchema, false, 'QuickCheckIn');
 registerPost('/quick-checkin/confirm', 'Promote pre-registered alumnus (if needed) and mark Day 1/2 attendance in 1 click', QuickCheckInConfirmSchema, false, 'QuickCheckIn');
 registerGet('/admin/alumni', 'Browse all 1,422 pre-registered alumni_master records with promotion & attendance status', true, 'Admin');
+
+// Meal Passes, Volunteer Allocation, Counter Issuance & Reports
+registerGet('/meals/types', 'Public catalog of 6 canonical meal options and meal config copy', false, 'Meals');
+registerGet('/registrations/{id}/meals', 'View attendee 6-meal selections/allocations/issuances (owner token or staff)', false, 'Meals');
+registry.registerPath({ method: 'put', path: '/registrations/{id}/meals', summary: 'Save attendee 6-meal checkbox preferences (no qty)', tags: ['Meals'], request: { body: { content: { 'application/json': { schema: MealSelectionsUpdateSchema } } } }, responses: { 200: { description: 'Saved' } } });
+registerPost('/meals/allocations', 'Volunteer enters pass quantities for selected meals only (desk optional)', MealAllocationsSchema, true, 'Meals');
+registerGet('/meals/counters', 'List 6 meal distribution counters with assignedToMe flag', true, 'Meals');
+registerPost('/admin/meal-counters', 'Create meal distribution counter (Admin / Super Admin)', MealCounterSchema, true, 'Meals');
+registry.registerPath({ method: 'patch', path: '/admin/meal-counters/{id}', summary: 'Update meal distribution counter', tags: ['Meals'], security: [{ bearerAuth: [] }], request: { body: { content: { 'application/json': { schema: MealCounterUpdateSchema } } } }, responses: { 200: { description: 'Updated' } } });
+registry.registerPath({ method: 'put', path: '/admin/meal-counters/{id}/assignments', summary: 'Assign volunteers to a meal counter', tags: ['Meals'], security: [{ bearerAuth: [] }], request: { body: { content: { 'application/json': { schema: MealCounterAssignmentsSchema } } } }, responses: { 200: { description: 'Updated' } } });
+registerPost('/meals/issuances', 'Issue physical meal passes at assigned counter (FOR UPDATE atomic)', MealIssuanceSchema, true, 'Meals');
+registerGet('/meals/issuances/history', 'Counter issuance history (volunteers see assigned counters only)', true, 'Meals');
+registerGet('/admin/meals/summary', 'Six-meal summary dashboard with filters', true, 'Meals');
+registerGet('/admin/meals/registrations', 'Registration-wise meal selection/allocation/issuance table', true, 'Meals');
+registerGet('/admin/meals/reports', 'Counter-wise and volunteer-wise meal performance reports', true, 'Meals');
+registerPost('/admin/meals/export', 'Export filtered meal reports as XLSX or CSV', MealExportRequestSchema, true, 'Meals');
 
 const generator = new OpenApiGeneratorV31(registry.definitions);
 const doc = generator.generateDocument({

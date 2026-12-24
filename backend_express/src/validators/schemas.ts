@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { extendZodWithOpenApi } from '@asteasolutions/zod-to-openapi';
+import { MEAL_CODES } from '../utils/meals.js';
 
 extendZodWithOpenApi(z);
 
@@ -23,15 +24,29 @@ export const EXPORT_TYPES = [
   'custom',
 ] as const;
 
+export const MealCodeSchema = z.enum(MEAL_CODES);
+
+export const MealCodeListSchema = z
+  .array(MealCodeSchema)
+  .max(MEAL_CODES.length)
+  .refine((arr) => new Set(arr).size === arr.length, {
+    message: 'Duplicate meal codes are not allowed',
+  });
+
 export const RegistrationInputSchema = z
   .object({
-    fullName: z.string().trim().min(2, 'Full name is required').max(150),
+    fullName: z.string().trim().min(1, 'First name is required').max(150),
     mobile: z.string().trim().min(6, 'Valid mobile number is required').max(25),
     schoolId: z.string().uuid().optional().nullable(),
     schoolOtherText: z.string().trim().max(150).optional().nullable(),
-    lastStudyYear: z.coerce.number().int().min(1930, 'Enter a valid 4-digit year (1930–2026)').max(2026),
+    lastStudyYear: z
+      .union([z.coerce.number().int().min(1930, 'Enter a valid 4-digit year (1930–2026)').max(2026), z.literal(''), z.null()])
+      .optional()
+      .transform((v) => (v === '' || v === undefined ? null : v)),
+    village: z.string().trim().min(2, 'Village is required').max(120),
+    selectedMealCodes: MealCodeListSchema.optional().default([]),
 
-    // 9 Optional fields (NO photo field in v1!)
+    // Retained optional legacy fields for backward API compatibility (hidden in new registration UI)
     whatsappSameAsMobile: z.boolean().optional(),
     whatsapp: z.string().trim().max(25).optional().nullable(),
     birthPlace: z.string().trim().max(120).optional().nullable(),
@@ -48,7 +63,7 @@ export const RegistrationInputSchema = z
     matchedAlumniId: z.string().uuid().optional().nullable(),
     confirmDistinctFromDuplicate: z.boolean().optional().default(false),
   })
-  .strict() // Rejects unauthorized internal fields (source, status, role) or photo uploads!
+  .strict() // Rejects unauthorized internal fields (source, status, role), quantities, or photo uploads!
   .refine((d) => Boolean(d.schoolId || (d.schoolOtherText && d.schoolOtherText.length >= 2)), {
     message: 'School / institute selection or Other value is required',
     path: ['schoolId'],
@@ -56,11 +71,15 @@ export const RegistrationInputSchema = z
 
 export const RegistrationUpdateSchema = z
   .object({
-    fullName: z.string().trim().min(2).max(150).optional(),
+    fullName: z.string().trim().min(1).max(150).optional(),
     mobile: z.string().trim().min(6).max(25).optional(),
     schoolId: z.string().uuid().nullable().optional(),
     schoolOtherText: z.string().trim().max(150).nullable().optional(),
-    lastStudyYear: z.coerce.number().int().min(1930).max(2026).optional(),
+    lastStudyYear: z
+      .union([z.coerce.number().int().min(1930).max(2026), z.literal(''), z.null()])
+      .optional()
+      .transform((v) => (v === '' ? null : v)),
+    village: z.string().trim().min(2).max(120).nullable().optional(),
     whatsapp: z.string().trim().max(25).nullable().optional(),
     birthPlace: z.string().trim().max(120).nullable().optional(),
     currentCity: z.string().trim().max(120).nullable().optional(),
@@ -206,7 +225,77 @@ export const QuickCheckInConfirmSchema = z.object({
   eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   overrideSchoolId: z.string().uuid().optional().nullable(),
   overrideYear: z.coerce.number().int().min(1930).max(2026).optional().nullable(),
-});
+  selectedMealCodes: MealCodeListSchema.optional(),
+  mealSelectionsSubmitted: z.boolean().optional().default(false),
+}).strict();
+
+export const MealSelectionsUpdateSchema = z.object({
+  selectedMealCodes: MealCodeListSchema,
+  source: z.enum(['web', 'flutter', 'admin']).optional().default('web'),
+}).strict();
+
+export const MealAllocationsSchema = z.object({
+  registrationUuid: z.string().uuid(),
+  allocations: z
+    .array(
+      z.object({
+        mealCode: MealCodeSchema,
+        quantity: z.number().int().min(0).max(100),
+      }).strict(),
+    )
+    .min(1)
+    .max(MEAL_CODES.length)
+    .refine((items) => new Set(items.map((i) => i.mealCode)).size === items.length, {
+      message: 'Duplicate meal codes in allocation payload are not allowed',
+    }),
+  deskCounterId: z.string().uuid().optional().nullable(),
+  reason: z.string().trim().max(300).optional().nullable(),
+}).strict();
+
+export const MealIssuanceSchema = z.object({
+  registrationUuid: z.string().uuid(),
+  mealCounterId: z.string().uuid(),
+  issueQty: z.number().int().min(1).max(100),
+  note: z.string().trim().max(300).optional().nullable(),
+}).strict();
+
+export const MealCounterSchema = z.object({
+  code: z.string().trim().min(2).max(24),
+  mealTypeId: z.string().uuid(),
+  name: z.string().trim().min(2).max(120),
+  location: z.string().trim().max(150).optional().nullable(),
+  status: z.enum(['active', 'inactive']).default('active'),
+}).strict();
+
+export const MealCounterUpdateSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  location: z.string().trim().max(150).optional().nullable(),
+  status: z.enum(['active', 'inactive']).optional(),
+}).strict();
+
+export const MealCounterAssignmentsSchema = z.object({
+  volunteerIds: z.array(z.string().uuid()).max(100),
+}).strict();
+
+export const MealConfigSettingSchema = z.object({
+  maxQtyPerMeal: z.coerce.number().int().min(1).max(100),
+  selectionDeadline: z
+    .union([z.string().datetime({ offset: true }), z.literal(''), z.null()])
+    .optional()
+    .transform((v) => (v === '' || v === undefined ? null : v)),
+  allowSelectionEdits: z.boolean(),
+}).strict();
+
+export const MealExportRequestSchema = z.object({
+  reportType: z.enum(['summary', 'selections', 'allocations', 'issuances', 'counters', 'volunteers']),
+  format: z.enum(['xlsx', 'csv']).default('xlsx'),
+  eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  mealCode: MealCodeSchema.optional(),
+  schoolId: z.string().uuid().optional(),
+  village: z.string().trim().max(120).optional(),
+  counterId: z.string().uuid().optional(),
+  volunteerId: z.string().uuid().optional(),
+}).strict();
 
 export const IdCardLayoutSettingSchema = z.object({
   preset: z.enum(['A6_4UP_A4', 'CR80_8UP_A4']),
@@ -217,10 +306,11 @@ export const IdCardLayoutSettingSchema = z.object({
   showPhoto: z.literal(false).default(false),
 }).strict();
 
-export const ALLOWED_SETTING_KEYS = ['event_config', 'id_card_layout'] as const;
+export const ALLOWED_SETTING_KEYS = ['event_config', 'id_card_layout', 'meal_config'] as const;
 
 export function parseSettingValue(key: string, value: unknown) {
   if (key === 'event_config') return EventConfigSettingSchema.parse(value);
   if (key === 'id_card_layout') return IdCardLayoutSettingSchema.parse(value);
+  if (key === 'meal_config') return MealConfigSettingSchema.parse(value);
   throw new Error(`Unsupported or read-only setting key: ${key}`);
 }

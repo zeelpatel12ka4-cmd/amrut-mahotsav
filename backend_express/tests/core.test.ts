@@ -82,10 +82,10 @@ describe('Opaque QR & student capability token security (TR-FR-010, TR-FR-027)',
 describe('Validation schema blocks photo & internal admin spoofing', () => {
   it('rejects photo or role/status spoofing via strict schema', () => {
     const bad = RegistrationInputSchema.safeParse({
-      fullName: 'Zeel Patel',
+      fullName: 'Zeel',
       mobile: '9876543210',
       schoolOtherText: 'SRSV',
-      lastStudyYear: 2015,
+      village: 'Jotana',
       photo: 'data:image/png;base64,abc',
       status: 'confirmed',
     });

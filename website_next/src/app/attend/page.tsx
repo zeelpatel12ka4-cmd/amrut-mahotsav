@@ -13,10 +13,22 @@ import {
   AlertTriangle,
   Users,
   CalendarDays,
+  Utensils,
+  RotateCcw,
 } from 'lucide-react';
-import { API_BASE, apiRequest, ApiError, type PublicConfig, type PublicSchool } from '@/lib/api';
+import {
+  API_BASE,
+  FALLBACK_MEAL_TYPES,
+  apiRequest,
+  ApiError,
+  type MealCopy,
+  type MealType,
+  type PublicConfig,
+  type PublicSchool,
+} from '@/lib/api';
 import { useI18n } from '@/i18n/context';
 import { LangToggle } from '@/components/LangToggle';
+import { MealSelectionGrid } from '@/components/MealSelectionGrid';
 
 interface LookupMatch {
   kind: 'registered' | 'preregistered';
@@ -27,18 +39,25 @@ interface LookupMatch {
   schoolNameGu: string;
   schoolNameEn: string;
   lastStudyYear: number | null;
+  village?: string | null;
   missingSchool: boolean;
   missingYear: boolean;
   day1CheckedIn: boolean;
   day2CheckedIn: boolean;
   alreadyCheckedInToday: boolean;
   checkedInTime: string | null;
+  hasMealSelections?: boolean;
+  selectedMealCodes?: string[];
+  mealEditsAllowed?: boolean;
+  mealEditLockReason?: 'deadline_passed' | 'edits_locked' | null;
 }
 
 interface LookupResponse {
   activeEventDate: string;
   day1Date: string;
   day2Date: string;
+  mealTypes?: MealType[];
+  mealCopy?: MealCopy;
   matches: LookupMatch[];
 }
 
@@ -53,27 +72,46 @@ interface ConfirmedPass {
   attendanceMarked?: boolean;
   day1CheckedIn?: boolean;
   day2CheckedIn?: boolean;
+  selectedMealCodes?: string[];
   qrPayloadUrl: string;
   capabilityToken: string;
 }
 
+/**
+ * Exact Pre-Registered Alumni Workflow (Part 4 + Correction #6):
+ * 1. Enter Mobile -> Check In / Find My Name
+ * 2. Display ALL matching records (NEVER auto-select even if only 1 or shared family mobile!)
+ * 3. User explicitly selects their own record
+ * 4. Show 6-meal checkbox selection BEFORE final QR generation (pre-filled if saved previously)
+ * 5. Confirm / Continue -> atomically save preferences (and promote if needed, preserving ID/QR)
+ *    If saving fails, show Retry and NEVER reveal final QR state!
+ * 6. After save succeeds, show QR Pass + ID Card PDF (attendance remains PENDING until volunteer scans).
+ */
 export default function QuickAttendPage() {
   const { locale } = useI18n();
   const isGu = locale === 'gu';
 
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [schools, setSchools] = useState<PublicSchool[]>([]);
+  const [mealTypes, setMealTypes] = useState<MealType[]>(FALLBACK_MEAL_TYPES);
+  const [mealCopy, setMealCopy] = useState<MealCopy | undefined>(undefined);
+
   const [mobile, setMobile] = useState('');
   const [searching, setSearching] = useState(false);
   const [searched, setSearched] = useState(false);
   const [activeDate, setActiveDate] = useState<string>('');
   const [matches, setMatches] = useState<LookupMatch[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+
+  // Explicit Step 2 state (must select attendee first, then select meals before QR!)
+  const [selectedMatch, setSelectedMatch] = useState<LookupMatch | null>(null);
+  const [mealCodes, setMealCodes] = useState<string[]>([]);
+  const [savingMeals, setSavingMeals] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
   const [confirmed, setConfirmed] = useState<ConfirmedPass | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
 
-  // Per-card optional overrides when a pre-registered row has missing School or Year
   const [overrideSchool, setOverrideSchool] = useState<Record<string, string>>({});
   const [overrideYear, setOverrideYear] = useState<Record<string, string>>({});
 
@@ -83,6 +121,8 @@ export default function QuickAttendPage() {
         setConfig(c);
         setSchools(c.schools ?? []);
         setActiveDate(c.day1Date);
+        if (c.mealTypes?.length) setMealTypes(c.mealTypes);
+        if (c.mealCopy) setMealCopy(c.mealCopy);
       })
       .catch(() => undefined);
   }, []);
@@ -96,6 +136,8 @@ export default function QuickAttendPage() {
     }
     setSearching(true);
     setError(null);
+    setSaveError(null);
+    setSelectedMatch(null);
     setConfirmed(null);
     setQrDataUrl(null);
     try {
@@ -105,6 +147,8 @@ export default function QuickAttendPage() {
       });
       setMatches(data.matches);
       setActiveDate(data.activeEventDate);
+      if (data.mealTypes?.length) setMealTypes(data.mealTypes);
+      if (data.mealCopy) setMealCopy(data.mealCopy);
       setSearched(true);
     } catch (err) {
       setMatches([]);
@@ -119,27 +163,37 @@ export default function QuickAttendPage() {
     }
   };
 
-  const handleConfirm = async (m: LookupMatch) => {
-    setConfirmingId(m.id);
+  const openMealSelection = (m: LookupMatch) => {
+    setSelectedMatch(m);
+    setMealCodes(m.selectedMealCodes ?? []);
+    setSaveError(null);
     setError(null);
+  };
+
+  const handleSaveAndGenerateQr = async () => {
+    if (!selectedMatch) return;
+    setSavingMeals(true);
+    setSaveError(null);
     try {
-      const yearRaw = overrideYear[m.id]?.trim();
+      const yearRaw = overrideYear[selectedMatch.id]?.trim();
       const parsedYear = yearRaw ? Number(yearRaw) : undefined;
       if (parsedYear !== undefined && (!Number.isInteger(parsedYear) || parsedYear < 1930 || parsedYear > 2026)) {
-        setError(isGu ? 'વર્ષ ૧૯૩૦ થી ૨૦૨૬ વચ્ચે દાખલ કરો.' : 'Enter a valid year between 1930 and 2026.');
-        setConfirmingId(null);
+        setSaveError(isGu ? 'વર્ષ ૧૯૩૦ થી ૨૦૨૬ વચ્ચે દાખલ કરો.' : 'Enter a valid year between 1930 and 2026.');
+        setSavingMeals(false);
         return;
       }
 
+      const editsLocked = selectedMatch.mealEditsAllowed === false;
       const res = await apiRequest<ConfirmedPass>('/quick-checkin/confirm', {
         method: 'POST',
         body: JSON.stringify({
-          kind: m.kind,
-          id: m.id,
+          kind: selectedMatch.kind,
+          id: selectedMatch.id,
           mode: 'pass_only',
           eventDate: activeDate || undefined,
-          overrideSchoolId: overrideSchool[m.id] || null,
+          overrideSchoolId: overrideSchool[selectedMatch.id] || null,
           overrideYear: parsedYear ?? null,
+          ...(editsLocked ? {} : { selectedMealCodes: mealCodes, mealSelectionsSubmitted: true }),
         }),
       });
       setConfirmed(res);
@@ -147,30 +201,32 @@ export default function QuickAttendPage() {
         const dataUrl = await QRCode.toDataURL(res.qrPayloadUrl, { width: 240, margin: 1 });
         setQrDataUrl(dataUrl);
       }
-      // Reflect updated attendance state if user returns to family list
       setMatches((prev) =>
         prev.map((row) =>
-          row.id === m.id
+          row.id === selectedMatch.id
             ? {
                 ...row,
                 kind: 'registered',
                 id: res.id,
                 registrationId: res.registrationId,
-                alreadyCheckedInToday: res.attendanceMarked ? true : row.alreadyCheckedInToday,
+                hasMealSelections: true,
+                selectedMealCodes: res.selectedMealCodes ?? mealCodes,
                 day1CheckedIn: Boolean(res.day1CheckedIn ?? row.day1CheckedIn),
                 day2CheckedIn: Boolean(res.day2CheckedIn ?? row.day2CheckedIn),
               }
             : row,
         ),
       );
+      setSelectedMatch(null);
     } catch (err) {
-      setError(
+      // CRITICAL: On failure, NEVER show final QR state — stay on Meal Selection with Retry!
+      setSaveError(
         err instanceof ApiError
           ? (isGu && err.messageGu ? err.messageGu : err.message)
-          : (isGu ? 'હાજરી નોંધવામાં ભૂલ આવી.' : 'Could not mark attendance.'),
+          : (isGu ? 'ભોજન પાસ પસંદગી સાચવવામાં ભૂલ આવી. ફરી પ્રયાસ કરો.' : 'Could not save meal preferences. Please retry.'),
       );
     } finally {
-      setConfirmingId(null);
+      setSavingMeals(false);
     }
   };
 
@@ -192,12 +248,12 @@ export default function QuickAttendPage() {
             {isGu ? '૨૬ અને ૨૭ ડિસેમ્બર ૨૦૨૬' : '26 & 27 December 2026'}
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold">
-            {isGu ? 'પૂર્વ-નોંધાયેલ QR પાસ મેળવો (મોબાઇલ નંબર દ્વારા)' : 'Get Your QR Pass by Mobile'}
+            {isGu ? 'પૂર્વ-નોંધાયેલ ચેક-ઇન અને ભોજન પાસ' : 'Pre-registered Check In & Meal Pass'}
           </h1>
           <p className="mt-2 text-sm text-[#f6ebd1]">
             {isGu
-              ? 'તમારો મોબાઇલ નંબર દાખલ કરી QR પાસ અને ID કાર્ડ PDF મેળવો. સ્થળ પર સ્વયંસેવક QR સ્કેન કરશે અથવા કાઉન્ટર પર મંજૂરી આપશે ત્યારે તમારી હાજરી નોંધાશે.'
-              : 'Enter your registered mobile number to get your official QR pass & ID card PDF. Your attendance is marked when a volunteer scans your QR code or approves check-in at the gate.'}
+              ? 'મોબાઇલ નંબર દાખલ કરી તમારું નામ પસંદ કરો, ભોજન પાસ પસંદ કરો અને QR પાસ મેળવો. સ્વયંસેવક QR સ્કેન કરશે ત્યારે હાજરી નોંધાશે.'
+              : 'Enter your mobile number, choose your name, select your meal preferences, then get your official QR pass. Attendance is marked when a volunteer scans your QR code.'}
           </p>
         </div>
       </header>
@@ -246,13 +302,6 @@ export default function QuickAttendPage() {
                   {isGu ? 'દિવસ ૨' : 'Day 2'}: {confirmed.day2CheckedIn ? (isGu ? 'હાજર ✓' : 'Checked In ✓') : (isGu ? 'બાકી' : 'Pending')}
                 </span>
               </div>
-              {confirmed.promoted && (
-                <div className="mt-2 text-xs font-medium text-[#6b1426]">
-                  {isGu
-                    ? 'તમારી પૂર્વ-નોંધણી સત્તાવાર ઇવેન્ટ પાસમાં રૂપાંતરિત થઈ ગઈ છે.'
-                    : 'Your pre-registered Excel record has been converted into an official event pass.'}
-                </div>
-              )}
             </div>
 
             {qrDataUrl && (
@@ -264,15 +313,28 @@ export default function QuickAttendPage() {
               </div>
             )}
 
-            <p className="text-xs text-[#6a5256]">
-              {confirmed.attendanceMarked
-                ? (isGu
-                    ? 'આ QR પાસ ૨૬ અને ૨૭ ડિસેમ્બર બંને દિવસ માન્ય છે.'
-                    : 'Save this pass — your QR code is valid on both 26 & 27 December 2026.')
-                : (isGu
-                    ? 'હાજરી નોંધાવવા માટે આ QR કોડ સ્થળ પરના સ્વયંસેવકને બતાવો (સ્કેન અથવા કાઉન્ટર મંજૂરી).'
-                    : 'Show this QR code to a volunteer at the venue gate to mark your attendance (scan or counter approval).')}
-            </p>
+            <div className="rounded-xl bg-[#fffaf0] border border-[#eadbc1] p-3 text-left text-xs space-y-1">
+              <div className="flex items-center gap-1.5 font-bold text-[#6b1426]">
+                <Utensils className="w-3.5 h-3.5" />
+                <span>{isGu ? 'સાચવેલ ભોજન પાસ પસંદગી' : 'Saved Meal Preferences'}</span>
+              </div>
+              {(() => {
+                const codes = confirmed.selectedMealCodes ?? [];
+                const chosen = mealTypes.filter((m) => codes.includes(m.code));
+                if (chosen.length === 0) {
+                  return <p className="text-[#6a5256]">{isGu ? 'કોઈ ભોજન પસંદ કરેલ નથી.' : 'No meals selected.'}</p>;
+                }
+                return (
+                  <ul className="list-disc pl-4 space-y-0.5 text-[#3d0b16]">
+                    {chosen.map((m) => (
+                      <li key={m.code}>
+                        {m.event_date === '2026-12-26' ? (isGu ? '26 ડિસે.' : '26 Dec') : (isGu ? '27 ડિસે.' : '27 Dec')} — {isGu ? m.name_gu : m.name_en}
+                      </li>
+                    ))}
+                  </ul>
+                );
+              })()}
+            </div>
 
             <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
               <a
@@ -290,12 +352,106 @@ export default function QuickAttendPage() {
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#d6c5a9] bg-white px-5 py-3 text-sm font-semibold text-[#3d0b16] hover:bg-[#f6ebd1]"
               >
                 {matches.length > 1
-                  ? (isGu ? 'પરિવારના અન્ય સભ્યની હાજરી' : 'Check in another family member')
+                  ? (isGu ? 'પરિવારના અન્ય સભ્ય પસંદ કરો' : 'Select another family member')
                   : (isGu ? 'બીજો નંબર શોધો' : 'Check another mobile')}
               </button>
             </div>
           </div>
+        ) : selectedMatch ? (
+          /* STEP 2: Explicit Meal Selection BEFORE Final QR Generation */
+          <div className="bg-white rounded-3xl border border-[#dfb85d] p-5 sm:p-6 shadow-lg space-y-4">
+            <div className="flex items-start justify-between gap-2 border-b border-[#f2e8da] pb-3">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wide text-[#6b1426]">
+                  {isGu ? 'પગલું ૨ / ૨ — ભોજન પાસ પસંદગી' : 'Step 2 of 2 — Meal Pass Selection'}
+                </div>
+                <div className="text-xl font-bold text-[#3d0b16] mt-0.5">{selectedMatch.fullName}</div>
+                <div className="text-xs text-[#6a5256]">
+                  {(isGu ? selectedMatch.schoolNameGu : selectedMatch.schoolNameEn) || '—'} • {isGu ? 'વર્ષ' : 'Batch'} {selectedMatch.lastStudyYear ?? '—'} • <span className="font-mono">{selectedMatch.maskedMobile}</span>
+                </div>
+              </div>
+              <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#f6ebd1] text-[#6b1426] shrink-0">
+                {selectedMatch.kind === 'registered' ? selectedMatch.registrationId : (isGu ? 'પૂર્વ-નોંધાયેલ' : 'Pre-registered')}
+              </span>
+            </div>
+
+            {selectedMatch.kind === 'preregistered' && (selectedMatch.missingSchool || selectedMatch.missingYear) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {selectedMatch.missingSchool && (
+                  <select
+                    value={overrideSchool[selectedMatch.id] ?? ''}
+                    onChange={(e) => setOverrideSchool((prev) => ({ ...prev, [selectedMatch.id]: e.target.value }))}
+                    className="rounded-xl border border-[#d6c5a9] px-3 py-2 text-xs bg-white"
+                  >
+                    <option value="">{isGu ? 'શાળા પસંદ કરો (મરજિયાત)' : 'Add school (optional)'}</option>
+                    {schools.map((s) => (
+                      <option key={s.id} value={s.id}>{isGu ? s.name_gu : s.name_en}</option>
+                    ))}
+                  </select>
+                )}
+                {selectedMatch.missingYear && (
+                  <input
+                    type="number"
+                    min={1930}
+                    max={2026}
+                    value={overrideYear[selectedMatch.id] ?? ''}
+                    onChange={(e) => setOverrideYear((prev) => ({ ...prev, [selectedMatch.id]: e.target.value }))}
+                    placeholder={isGu ? 'અભ્યાસ વર્ષ (મરજિયાત)' : 'Passing year (optional)'}
+                    className="rounded-xl border border-[#d6c5a9] px-3 py-2 text-xs"
+                  />
+                )}
+              </div>
+            )}
+
+            <MealSelectionGrid
+              locale={locale}
+              mealTypes={mealTypes}
+              mealCopy={mealCopy}
+              selectedCodes={mealCodes}
+              onChange={setMealCodes}
+              disabled={selectedMatch.mealEditsAllowed === false}
+              lockMessage={
+                selectedMatch.mealEditsAllowed === false
+                  ? selectedMatch.mealEditLockReason === 'deadline_passed'
+                    ? (isGu ? 'ભોજન પસંદગીની સમયમર્યાદા પૂર્ણ થઈ ગઈ છે — અગાઉ સાચવેલ પસંદગી બતાવેલ છે.' : 'Meal selection deadline has passed — showing saved selections.')
+                    : (isGu ? 'ભોજન પસંદગી લોક છે — અગાઉ સાચવેલ પસંદગી બતાવેલ છે.' : 'Meal selections are locked — showing saved selections.')
+                  : null
+              }
+            />
+
+            {saveError && (
+              <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-3 text-xs text-red-900 space-y-2">
+                <div className="font-semibold">{saveError}</div>
+                <div className="text-[11px]">{isGu ? 'ભોજન પસંદગી સાચવાઈ નથી તેથી QR પાસ બતાવેલ નથી.' : 'QR pass is withheld until preferences are saved successfully.'}</div>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={savingMeals}
+                onClick={() => { setSelectedMatch(null); setSaveError(null); }}
+                className="rounded-xl border border-[#d6c5a9] bg-white px-4 py-3 text-sm font-semibold text-[#3d0b16] hover:bg-[#f6ebd1]"
+              >
+                ← {isGu ? 'પાછા જાઓ' : 'Back'}
+              </button>
+              <button
+                type="button"
+                disabled={savingMeals}
+                onClick={() => void handleSaveAndGenerateQr()}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-[#6b1426] text-white py-3 text-sm font-bold hover:bg-[#5e1020] disabled:opacity-60"
+              >
+                {saveError ? <RotateCcw className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
+                {savingMeals
+                  ? (isGu ? 'સાચવી રહ્યા છીએ...' : 'Saving & preparing QR...')
+                  : saveError
+                    ? (isGu ? 'ફરી પ્રયાસ કરો (Retry)' : 'Retry Save & Continue')
+                    : (isGu ? 'કન્ફર્મ કરો અને QR પાસ મેળવો' : 'Confirm & Continue to QR Pass')}
+              </button>
+            </div>
+          </div>
         ) : (
+          /* STEP 1: Mobile Lookup + Explicit Record Selection */
           <>
             <form onSubmit={(e) => void handleLookup(e)} className="bg-white rounded-2xl border border-[#eadbc1] p-5 shadow-md space-y-3">
               <label className="block text-sm font-bold text-[#3d0b16]">
@@ -321,7 +477,7 @@ export default function QuickAttendPage() {
                   <Search className="w-4 h-4" />
                   {searching
                     ? (isGu ? 'શોધી રહ્યા છીએ...' : 'Searching...')
-                    : (isGu ? 'મારું નામ શોધો' : 'Find My Name')}
+                    : (isGu ? 'ચેક ઇન / શોધો' : 'Check In')}
                 </button>
               </div>
               {error && (
@@ -361,7 +517,7 @@ export default function QuickAttendPage() {
                     <span>
                       {isGu
                         ? `આ મોબાઇલ નંબર પર ${matches.length} નામો મળ્યા છે (પરિવારના સભ્યો). કૃપા કરીને તમારું સાચું નામ પસંદ કરો.`
-                        : `${matches.length} records share this mobile number (family members). Please select the correct person carefully.`}
+                        : `${matches.length} records share this mobile number (family members). Please select the correct person before meal selection and QR generation.`}
                     </span>
                   </div>
                 )}
@@ -378,6 +534,7 @@ export default function QuickAttendPage() {
                           {(isGu ? m.schoolNameGu : m.schoolNameEn) || (isGu ? 'શાળા નોંધાયેલ નથી' : 'School not recorded')}
                           {' • '}
                           {isGu ? 'વર્ષ' : 'Batch'} {m.lastStudyYear ?? '—'}
+                          {m.village ? ` • ${m.village}` : ''}
                           {' • '}
                           <span className="font-mono">{m.maskedMobile}</span>
                         </div>
@@ -402,48 +559,23 @@ export default function QuickAttendPage() {
                       <span className={`px-2.5 py-1 rounded-full font-semibold ${m.day2CheckedIn ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
                         {isGu ? 'દિવસ ૨' : 'Day 2'}: {m.day2CheckedIn ? (isGu ? 'હાજર ✓' : 'Checked In ✓') : (isGu ? 'બાકી' : 'Pending')}
                       </span>
+                      {m.hasMealSelections && (
+                        <span className="px-2.5 py-1 rounded-full font-semibold bg-[#f6ebd1] text-[#6b1426]">
+                          <Utensils className="w-3 h-3 inline mr-1" />
+                          {isGu ? `${(m.selectedMealCodes ?? []).length} ભોજન પસંદ` : `${(m.selectedMealCodes ?? []).length} meals saved`}
+                        </span>
+                      )}
                     </div>
-
-                    {m.kind === 'preregistered' && (m.missingSchool || m.missingYear) && !m.alreadyCheckedInToday && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[#f2e8da]">
-                        {m.missingSchool && (
-                          <select
-                            value={overrideSchool[m.id] ?? ''}
-                            onChange={(e) => setOverrideSchool((prev) => ({ ...prev, [m.id]: e.target.value }))}
-                            className="rounded-xl border border-[#d6c5a9] px-3 py-2 text-xs bg-white"
-                          >
-                            <option value="">{isGu ? 'શાળા પસંદ કરો (મરજિયાત)' : 'Add school (optional)'}</option>
-                            {schools.map((s) => (
-                              <option key={s.id} value={s.id}>{isGu ? s.name_gu : s.name_en}</option>
-                            ))}
-                          </select>
-                        )}
-                        {m.missingYear && (
-                          <input
-                            type="number"
-                            min={1930}
-                            max={2026}
-                            value={overrideYear[m.id] ?? ''}
-                            onChange={(e) => setOverrideYear((prev) => ({ ...prev, [m.id]: e.target.value }))}
-                            placeholder={isGu ? 'છેલ્લું અભ્યાસ વર્ષ (મરજિયાત)' : 'Last study year (optional)'}
-                            className="rounded-xl border border-[#d6c5a9] px-3 py-2 text-xs"
-                          />
-                        )}
-                      </div>
-                    )}
 
                     <button
                       type="button"
-                      disabled={confirmingId === m.id}
-                      onClick={() => void handleConfirm(m)}
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#6b1426] text-white py-3 text-sm font-bold hover:bg-[#5e1020] disabled:opacity-60 transition"
+                      onClick={() => openMealSelection(m)}
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#6b1426] text-white py-3 text-sm font-bold hover:bg-[#5e1020] transition"
                     >
-                      <CheckCircle2 className="w-4 h-4" />
-                      {confirmingId === m.id
-                        ? (isGu ? 'પાસ તૈયાર થઈ રહ્યો છે...' : 'Generating pass...')
-                        : m.alreadyCheckedInToday
-                          ? (isGu ? 'QR પાસ ફરી જુઓ (આજે હાજર ✓)' : 'View QR Pass (Checked In ✓)')
-                          : (isGu ? 'મારો QR પાસ મેળવો' : 'Get My QR Pass')}
+                      <Utensils className="w-4 h-4" />
+                      {m.hasMealSelections
+                        ? (isGu ? 'ભોજન પસંદગી જુઓ / બદલો અને QR મેળવો →' : 'Review Meals & View QR Pass →')
+                        : (isGu ? 'આ નામ પસંદ કરો અને ભોજન પાસ પસંદ કરો →' : 'Select & Choose Meals →')}
                     </button>
                   </div>
                 ))}
