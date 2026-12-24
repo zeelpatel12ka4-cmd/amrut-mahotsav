@@ -4,6 +4,16 @@ import { useEffect, useState } from 'react';
 import { Search, Download, QrCode, Ban, Pencil, Plus, X } from 'lucide-react';
 import { API_BASE, apiRequest, type PublicSchool } from '@/lib/api';
 
+interface StudentMealSummary {
+  code: string;
+  eventDate: string;
+  mealSlot: string;
+  nameEn: string;
+  selected: boolean;
+  allocatedQty: number;
+  issuedQty: number;
+}
+
 interface StudentRow {
   id: string;
   registration_id: string;
@@ -20,11 +30,17 @@ interface StudentRow {
   source: string;
   status: string;
   duplicate_review_status: string;
+  checkedIn?: boolean;
+  checkInTime?: string | null;
+  totalMealsAllocated?: number;
+  totalMealsIssued?: number;
+  mealsSummary?: StudentMealSummary[];
   schools?: { name_gu: string; name_en: string } | null;
 }
 
 export default function AdminStudentsPage() {
   const [q, setQ] = useState('');
+  const [checkedInFilter, setCheckedInFilter] = useState<'all' | 'true' | 'false'>('all');
   const [rows, setRows] = useState<StudentRow[]>([]);
   const [schools, setSchools] = useState<PublicSchool[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
@@ -40,8 +56,9 @@ export default function AdminStudentsPage() {
   const [formOccupation, setFormOccupation] = useState('');
   const [formReason, setFormReason] = useState('');
 
-  const load = (query = q) => {
-    apiRequest<StudentRow[]>(`/registrations/search?q=${encodeURIComponent(query)}&pageSize=50`)
+  const load = (query = q, ciFilter = checkedInFilter) => {
+    const ciParam = ciFilter === 'all' ? '' : `&checkedIn=${ciFilter}`;
+    apiRequest<StudentRow[]>(`/registrations/search?q=${encodeURIComponent(query)}&pageSize=100${ciParam}`)
       .then(setRows)
       .catch((e) => setMsg(e.message));
   };
@@ -150,7 +167,20 @@ export default function AdminStudentsPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-2xl font-bold text-[#3d0b16]">Student Management</h1>
         <div className="flex flex-wrap gap-2">
-          <form onSubmit={(e) => { e.preventDefault(); load(q); }} className="flex gap-2">
+          <select
+            value={checkedInFilter}
+            onChange={(e) => {
+              const next = e.target.value as 'all' | 'true' | 'false';
+              setCheckedInFilter(next);
+              load(q, next);
+            }}
+            className="rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm bg-white"
+          >
+            <option value="all">All Status</option>
+            <option value="true">Checked In Only</option>
+            <option value="false">Not Checked In</option>
+          </select>
+          <form onSubmit={(e) => { e.preventDefault(); load(q, checkedInFilter); }} className="flex gap-2">
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, mobile, or AM26-..." className="rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm bg-white w-56" />
             <button type="submit" className="inline-flex items-center gap-1 rounded-xl bg-[#6b1426] text-white px-4 py-2 text-sm font-semibold">
               <Search className="w-4 h-4" /> Search
@@ -168,20 +198,53 @@ export default function AdminStudentsPage() {
         <table className="w-full text-sm">
           <thead className="bg-[#f6ebd1] text-left text-xs text-[#3d0b16]">
             <tr>
-              <th className="p-3">Reg ID</th><th>First Name</th><th>Mobile</th><th>School</th><th>Year</th><th>Current Address</th><th>Occupation</th><th>Source</th><th>Status</th><th className="p-3">Actions</th>
+              <th className="p-3">Reg ID</th><th>First Name</th><th>Mobile</th><th>School</th><th>Year</th><th>Current Address</th><th>Occupation</th><th>Check-in</th><th>Meal Passes</th><th>Status</th><th className="p-3">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#f2e8da]">
-            {rows.map((r) => (
+            {rows.map((r) => {
+              const meals = r.mealsSummary ?? [];
+              const d1 = meals.filter((m) => m.eventDate === '2026-12-26');
+              const d2 = meals.filter((m) => m.eventDate === '2026-12-27');
+              const qtyOf = (arr: StudentMealSummary[], slot: string) => arr.find((x) => x.mealSlot === slot)?.issuedQty ?? 0;
+              const totalIssued = r.totalMealsIssued ?? 0;
+              return (
               <tr key={r.id} className="hover:bg-[#faf6f0]">
                 <td className="p-3 font-mono text-xs font-bold text-[#6b1426]">{r.registration_id}</td>
                 <td className="font-medium">{r.full_name}</td>
                 <td className="text-xs font-mono">{r.mobile_e164}</td>
                 <td className="text-xs">{r.schools?.name_gu ?? r.school_other_text ?? 'Other'}</td>
                 <td className="text-xs">{r.last_study_year ?? '—'}</td>
-                <td className="text-xs max-w-[200px] truncate" title={r.current_address ?? r.village ?? r.current_city ?? ''}>{r.current_address ?? r.village ?? r.current_city ?? '—'}</td>
+                <td className="text-xs max-w-[180px] truncate" title={r.current_address ?? r.village ?? r.current_city ?? ''}>{r.current_address ?? r.village ?? r.current_city ?? '—'}</td>
                 <td className="text-xs">{r.occupation ?? '—'}</td>
-                <td className="text-xs text-[#6a5256]">{r.source}</td>
+                <td className="text-xs">
+                  {r.checkedIn ? (
+                    <span className="inline-block rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 font-bold whitespace-nowrap">
+                      Checked In
+                    </span>
+                  ) : (
+                    <span className="inline-block rounded-full bg-gray-100 text-gray-600 px-2.5 py-0.5 font-medium whitespace-nowrap">
+                      Pending
+                    </span>
+                  )}
+                  {r.checkInTime && (
+                    <div className="text-[10px] text-[#6a5256] mt-0.5">{new Date(r.checkInTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+                  )}
+                </td>
+                <td className="text-xs">
+                  {totalIssued > 0 ? (
+                    <div className="space-y-0.5 whitespace-nowrap">
+                      <span className="inline-block rounded bg-[#fff8e6] border border-[#dfb85d] px-1.5 py-0.5 font-bold text-[#6b1426]">
+                        {totalIssued} pass{totalIssued === 1 ? '' : 'es'}
+                      </span>
+                      <div className="text-[10px] text-[#6a5256]">
+                        26: B{qtyOf(d1, 'breakfast')} L{qtyOf(d1, 'lunch')} D{qtyOf(d1, 'dinner')} • 27: B{qtyOf(d2, 'breakfast')} L{qtyOf(d2, 'lunch')} D{qtyOf(d2, 'dinner')}
+                      </div>
+                    </div>
+                  ) : (
+                    <span className="text-gray-400">0</span>
+                  )}
+                </td>
                 <td className="text-xs">{r.status}</td>
                 <td className="p-3 flex gap-1.5">
                   <button type="button" title="Edit Details" onClick={() => openEdit(r)} className="p-1.5 rounded-lg border border-[#d6c5a9] hover:bg-[#f6ebd1]"><Pencil className="w-3.5 h-3.5" /></button>
@@ -190,9 +253,10 @@ export default function AdminStudentsPage() {
                   <button type="button" title="Deactivate" onClick={() => void deactivate(r.id)} className="p-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50"><Ban className="w-3.5 h-3.5" /></button>
                 </td>
               </tr>
-            ))}
+              );
+            })}
             {rows.length === 0 && (
-              <tr><td colSpan={10} className="p-8 text-center text-xs text-[#6a5256]">No matching registrations found.</td></tr>
+              <tr><td colSpan={11} className="p-8 text-center text-xs text-[#6a5256]">No matching registrations found.</td></tr>
             )}
           </tbody>
         </table>

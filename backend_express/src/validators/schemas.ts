@@ -265,6 +265,27 @@ export const MealIssuanceSchema = z.object({
   note: z.string().trim().max(300).optional().nullable(),
 }).strict();
 
+export const CheckInAndMealsSchema = z.object({
+  registrationUuid: z.string().uuid().optional(),
+  kind: z.enum(['registered', 'preregistered']).optional().default('registered'),
+  id: z.string().uuid().optional(),
+  allocations: z
+    .array(
+      z.object({
+        mealCode: MealCodeSchema,
+        quantity: z.coerce.number().int().min(0).max(100),
+      }).strict(),
+    )
+    .max(MEAL_CODES.length)
+    .refine((items) => new Set(items.map((i) => i.mealCode)).size === items.length, {
+      message: 'Duplicate meal codes in payload are not allowed',
+    }),
+  method: z.enum(['qr_web', 'qr_flutter', 'manual_web', 'manual_flutter', 'volunteer_mobile_checkin']).optional().default('qr_web'),
+  reason: z.string().trim().max(300).optional().nullable(),
+}).strict().refine((d) => Boolean(d.registrationUuid || d.id), {
+  message: 'Provide registrationUuid or id',
+});
+
 export const MealCounterSchema = z.object({
   code: z.string().trim().min(2).max(24),
   mealTypeId: z.string().uuid(),

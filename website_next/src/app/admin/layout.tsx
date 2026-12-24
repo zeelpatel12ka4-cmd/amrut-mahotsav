@@ -21,7 +21,6 @@ import {
   Menu,
   X,
   Utensils,
-  Store,
 } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 
@@ -44,9 +43,8 @@ const navItems: NavItem[] = [
   { href: '/admin/students', label: 'Students', icon: Users, roles: ['admin', 'super_admin'] },
   { href: '/admin/alumni', label: 'Alumni (Pre-reg)', icon: Users, roles: ['admin', 'super_admin'] },
   { href: '/admin/duplicates', label: 'Duplicates', icon: GitCompareArrows, roles: ['admin', 'super_admin'] },
-  { href: '/admin/check-in', label: 'Check-in / Register / Meals', icon: QrCode, roles: ['volunteer', 'admin', 'super_admin'] },
+  { href: '/admin/check-in', label: 'Check-in & Meals', icon: QrCode, roles: ['volunteer', 'admin', 'super_admin'] },
   { href: '/admin/meals', label: 'Meal Passes', icon: Utensils, roles: ['admin', 'super_admin'] },
-  { href: '/admin/meal-counters', label: 'Meal Counters', icon: Store, roles: ['admin', 'super_admin'] },
   { href: '/admin/attendance', label: 'Attendance & Offline', icon: CalendarCheck, roles: ['admin', 'super_admin'] },
   { href: '/admin/import', label: 'Bulk Import', icon: Upload, roles: ['admin', 'super_admin'] },
   { href: '/admin/exports', label: 'Exports (8)', icon: Download, roles: ['admin', 'super_admin'] },

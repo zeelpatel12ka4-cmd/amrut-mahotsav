@@ -93,10 +93,11 @@ class _FakeApiClient extends ApiClient {
         'lastStudyYear': 1998,
         'activeEventDate': '2026-12-26',
         'mealConfig': {'maxQtyPerMeal': 10},
+        'checkedIn': false,
         'meals': [
-          {'mealTypeId': 'mt-1', 'code': 'd1_breakfast', 'eventDate': '2026-12-26', 'nameEn': 'Morning Breakfast', 'nameGu': 'સવારનો નાસ્તો', 'selected': true, 'allocatedQty': 3, 'issuedQty': 2, 'remainingQty': 1, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
-          {'mealTypeId': 'mt-2', 'code': 'd1_lunch', 'eventDate': '2026-12-26', 'nameEn': 'Lunch', 'nameGu': 'બપોરનું ભોજન', 'selected': true, 'allocatedQty': 2, 'issuedQty': 0, 'remainingQty': 2, 'canEditAllocation': false, 'lockedByOtherVolunteer': true, 'allocatedByName': 'Meena'},
-          {'mealTypeId': 'mt-3', 'code': 'd1_dinner', 'eventDate': '2026-12-26', 'nameEn': 'Dinner', 'nameGu': 'રાત્રિનું ભોજન', 'selected': false, 'allocatedQty': 0, 'issuedQty': 0, 'remainingQty': 0, 'canEditAllocation': false, 'lockedByOtherVolunteer': false},
+          {'mealTypeId': 'mt-1', 'code': 'd1_breakfast', 'eventDate': '2026-12-26', 'nameEn': 'Morning Breakfast', 'nameGu': 'સવારનો નાસ્તો', 'selected': true, 'defaultQty': 1, 'allocatedQty': 3, 'issuedQty': 3, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
+          {'mealTypeId': 'mt-2', 'code': 'd1_lunch', 'eventDate': '2026-12-26', 'nameEn': 'Lunch', 'nameGu': 'બપોરનું ભોજન', 'selected': true, 'defaultQty': 1, 'allocatedQty': 0, 'issuedQty': 0, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
+          {'mealTypeId': 'mt-3', 'code': 'd1_dinner', 'eventDate': '2026-12-26', 'nameEn': 'Dinner', 'nameGu': 'રાત્રિનું ભોજન', 'selected': false, 'defaultQty': 0, 'allocatedQty': 0, 'issuedQty': 0, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
         ],
       };
     }
@@ -187,7 +188,7 @@ void main() {
     expect(find.textContaining('હાજરી બાકી છે'), findsOneWidget);
   });
 
-  testWidgets('MealAllocationScreen shows qty only on selected meals and locks other volunteer row', (WidgetTester tester) async {
+  testWidgets('Unified MealAllocationScreen makes all meals editable with default 1 selected / 0 unselected', (WidgetTester tester) async {
     final locale = AppLocaleController();
     await locale.setLang(AppLang.en);
     final api = _FakeApiClient();
@@ -198,11 +199,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Rameshbhai (Mock)'), findsOneWidget);
-    expect(find.textContaining('Not selected — disabled'), findsOneWidget);
-    expect(find.textContaining('Locked (Meena)'), findsOneWidget);
-    expect(find.textContaining('Issued: 2 • Rem: 1'), findsOneWidget);
-    // Only 2 selected meals have Qty TextFields (+ 1 reason TextField = 3 total)
-    expect(find.byType(TextField), findsNWidgets(3));
+    expect(find.text('Not Checked In'), findsOneWidget);
+    expect(find.text('Pre-selected • Issued: 3'), findsOneWidget);
+    expect(find.text('Pre-selected • Issued: 0'), findsOneWidget);
+    expect(find.text('Not selected • Issued: 0'), findsOneWidget);
+    expect(find.text('Confirm Check-in & Issue Passes'), findsOneWidget);
+    // All 3 meal rows have editable Qty TextFields (previously locked unselected row is NOW editable!)
+    final fields = tester.widgetList<TextField>(find.byType(TextField)).toList();
+    expect(fields.length, 3);
+    expect(fields[0].controller?.text, '3'); // already allocated
+    expect(fields[1].controller?.text, '1'); // selected, unallocated -> defaults to 1
+    expect(fields[2].controller?.text, '0'); // not selected -> defaults to 0 AND editable
   });
 
   testWidgets('QuickMobileCheckInScreen lists shared family members without auto-selecting', (WidgetTester tester) async {

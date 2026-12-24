@@ -53,7 +53,6 @@ export default function AdminMealsPage() {
   const [mealCode, setMealCode] = useState('');
   const [schoolId, setSchoolId] = useState('');
   const [village, setVillage] = useState('');
-  const [counterId, setCounterId] = useState('');
   const [volunteerId, setVolunteerId] = useState('');
   const [searchQ, setSearchQ] = useState('');
 
@@ -61,7 +60,7 @@ export default function AdminMealsPage() {
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
   const [regRows, setRegRows] = useState<RegMealRow[]>([]);
   const [reports, setReports] = useState<MealReportsResponse | null>(null);
-  const [activeTab, setActiveTab] = useState<'registrations' | 'counters' | 'volunteers'>('registrations');
+  const [activeTab, setActiveTab] = useState<'registrations' | 'volunteers'>('registrations');
   const [exportMsg, setExportMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -71,7 +70,6 @@ export default function AdminMealsPage() {
     if (mealCode) p.set('mealCode', mealCode);
     if (schoolId) p.set('schoolId', schoolId);
     if (village.trim()) p.set('village', village.trim());
-    if (counterId) p.set('counterId', counterId);
     if (volunteerId) p.set('volunteerId', volunteerId);
     if (extra) Object.entries(extra).forEach(([k, v]) => { if (v) p.set(k, v); });
     return p.toString();
@@ -101,7 +99,7 @@ export default function AdminMealsPage() {
     void loadAll();
   }, []);
 
-  const exportFile = async (reportType: 'summary' | 'selections' | 'allocations' | 'issuances' | 'counters' | 'volunteers', format: 'xlsx' | 'csv') => {
+  const exportFile = async (reportType: 'summary' | 'selections' | 'allocations' | 'issuances' | 'volunteers', format: 'xlsx' | 'csv') => {
     setExportMsg(null);
     try {
       const res = await fetch(`${API_BASE}/admin/meals/export`, {
@@ -115,7 +113,6 @@ export default function AdminMealsPage() {
           ...(mealCode ? { mealCode } : {}),
           ...(schoolId ? { schoolId } : {}),
           ...(village.trim() ? { village: village.trim() } : {}),
-          ...(counterId ? { counterId } : {}),
           ...(volunteerId ? { volunteerId } : {}),
         }),
       });
@@ -140,7 +137,7 @@ export default function AdminMealsPage() {
           <h1 className="text-2xl font-bold text-[#3d0b16] flex items-center gap-2">
             <Utensils className="w-6 h-6 text-[#6b1426]" /> Meal Pass Management
           </h1>
-          <p className="text-xs text-[#6a5256]">Live selection, volunteer allocation, and physical counter issuance metrics</p>
+          <p className="text-xs text-[#6a5256]">Live selection, allocation, and auto-issued meal pass totals from the check-in desk</p>
         </div>
         <button
           type="button"
@@ -155,7 +152,7 @@ export default function AdminMealsPage() {
       {exportMsg && <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs text-emerald-800">{exportMsg}</div>}
 
       {/* Filters */}
-      <div className="bg-white rounded-2xl border border-[#eadbc1] p-4 grid grid-cols-2 md:grid-cols-6 gap-2.5 shadow-sm">
+      <div className="bg-white rounded-2xl border border-[#eadbc1] p-4 grid grid-cols-2 md:grid-cols-5 gap-2.5 shadow-sm">
         <select value={eventDate} onChange={(e) => setEventDate(e.target.value)} className="rounded-lg border border-[#d6c5a9] px-2.5 py-2 text-xs bg-white">
           <option value="">All Dates</option>
           <option value="2026-12-26">26 Dec (Day 1)</option>
@@ -175,10 +172,6 @@ export default function AdminMealsPage() {
           {schools.map((s) => <option key={s.id} value={s.id}>{s.name_en}</option>)}
         </select>
         <input value={village} onChange={(e) => setVillage(e.target.value)} placeholder="Filter Village..." className="rounded-lg border border-[#d6c5a9] px-2.5 py-2 text-xs" />
-        <select value={counterId} onChange={(e) => setCounterId(e.target.value)} className="rounded-lg border border-[#d6c5a9] px-2.5 py-2 text-xs bg-white">
-          <option value="">All Counters</option>
-          {(summary?.counters ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
         <select value={volunteerId} onChange={(e) => setVolunteerId(e.target.value)} className="rounded-lg border border-[#d6c5a9] px-2.5 py-2 text-xs bg-white">
           <option value="">All Volunteers</option>
           {(summary?.volunteers ?? []).map((v) => <option key={v.id} value={v.id}>{v.full_name}</option>)}
@@ -218,7 +211,7 @@ export default function AdminMealsPage() {
       {/* Exports Bar */}
       <div className="bg-white rounded-2xl border border-[#eadbc1] p-4 shadow-sm flex flex-wrap items-center gap-2 text-xs">
         <span className="font-bold text-[#3d0b16] mr-1">Exports:</span>
-        {(['summary', 'selections', 'allocations', 'issuances', 'counters', 'volunteers'] as const).map((rt) => (
+        {(['summary', 'selections', 'allocations', 'issuances', 'volunteers'] as const).map((rt) => (
           <div key={rt} className="inline-flex rounded-lg overflow-hidden border border-[#d6c5a9]">
             <button type="button" onClick={() => void exportFile(rt, 'xlsx')} className="px-2.5 py-1.5 bg-[#faf4ea] hover:bg-[#f6ebd1] font-semibold inline-flex items-center gap-1">
               <Download className="w-3 h-3" /> <span className="capitalize">{rt}</span> .xlsx
@@ -232,7 +225,7 @@ export default function AdminMealsPage() {
 
       {/* Sub-tabs */}
       <div className="flex gap-2 border-b border-[#e5d5bc]">
-        {(['registrations', 'counters', 'volunteers'] as const).map((t) => (
+        {(['registrations', 'volunteers'] as const).map((t) => (
           <button
             key={t}
             type="button"
@@ -241,7 +234,7 @@ export default function AdminMealsPage() {
               activeTab === t ? 'border-[#6b1426] text-[#6b1426]' : 'border-transparent text-[#6a5256]'
             }`}
           >
-            {t === 'registrations' ? 'Registration-wise Details' : t === 'counters' ? 'Counter-wise Distribution' : 'Volunteer Performance'}
+            {t === 'registrations' ? 'Registration-wise Details' : 'Volunteer Performance'}
           </button>
         ))}
       </div>
@@ -267,7 +260,7 @@ export default function AdminMealsPage() {
                   <td>{r.village || '—'}</td>
                   {['d1_breakfast', 'd1_lunch', 'd1_dinner', 'd2_breakfast', 'd2_lunch', 'd2_dinner'].map((code) => {
                     const m = r.meals.find((x) => x.code === code);
-                    if (!m || !m.selected) return <td key={code} className="text-gray-400">—</td>;
+                    if (!m || (!m.selected && m.allocatedQty === 0 && m.issuedQty === 0)) return <td key={code} className="text-gray-400">—</td>;
                     return (
                       <td key={code}>
                         <span className="inline-block rounded bg-[#fff8e6] border border-[#dfb85d] px-1.5 py-0.5 font-semibold text-[#3d0b16]">
@@ -281,29 +274,6 @@ export default function AdminMealsPage() {
               {regRows.length === 0 && (
                 <tr><td colSpan={9} className="p-6 text-center text-[#6a5256]">No matching registrations.</td></tr>
               )}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {activeTab === 'counters' && (
-        <div className="bg-white rounded-2xl border border-[#eadbc1] shadow-sm overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-[#f6ebd1] text-left text-xs">
-              <tr><th className="p-3">Code</th><th>Counter</th><th>Date</th><th>Meal</th><th>Transactions</th><th>Unique Attendees</th><th className="p-3">Issued Qty</th></tr>
-            </thead>
-            <tbody className="divide-y divide-[#f2e8da]">
-              {(reports?.byCounter ?? []).map((c) => (
-                <tr key={c.counterId}>
-                  <td className="p-3 font-mono text-xs font-bold text-[#6b1426]">{c.code}</td>
-                  <td className="font-medium">{c.name}</td>
-                  <td className="text-xs">{c.eventDate}</td>
-                  <td className="text-xs">{c.mealNameEn}</td>
-                  <td className="text-xs">{c.transactions}</td>
-                  <td className="text-xs">{c.uniqueAttendees}</td>
-                  <td className="p-3 font-bold text-emerald-700">{c.issuedQty}</td>
-                </tr>
-              ))}
             </tbody>
           </table>
         </div>

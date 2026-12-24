@@ -259,20 +259,12 @@ class VolunteerHomeScreen extends StatelessWidget {
               children: [
                 Text('${s?.fullName ?? ''} (${s?.role ?? ''})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: kMaroon)),
                 const SizedBox(height: 20),
-                _bigButton(Icons.phone_android, l.tr('મોબાઇલ નંબરથી હાજરી (Excel)', 'Quick Mobile Check-in'), Colors.teal.shade700, () {
+                _bigButton(Icons.phone_android, l.tr('મોબાઇલથી ચેક-ઇન અને પાસ', 'Quick Mobile Check-in & Meals'), Colors.teal.shade700, () {
                   Navigator.push(context, MaterialPageRoute(builder: (_) => QuickMobileCheckInScreen(locale: l, api: api, isVolunteerMode: true)));
                 }),
                 const SizedBox(height: 14),
-                _bigButton(Icons.qr_code_scanner, l.tr('QR સ્કેન / ચેક-ઇન', 'Scan QR / Check-in'), Colors.green.shade700, () {
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => QrCheckInScreen(locale: l, api: api)));
-                }),
-                const SizedBox(height: 14),
-                _bigButton(Icons.restaurant_menu, l.tr('ભોજન પાસ સંખ્યા ફાળવણી', 'Meal Quantity Allocation'), const Color(0xFF9C5214), () {
+                _bigButton(Icons.qr_code_scanner, l.tr('QR સ્કેન / ચેક-ઇન અને ભોજન પાસ', 'QR / Check-in & Meal Passes'), Colors.green.shade700, () {
                   Navigator.push(context, MaterialPageRoute(builder: (_) => MealAllocationScreen(locale: l, api: api)));
-                }),
-                const SizedBox(height: 14),
-                _bigButton(Icons.storefront, l.tr('કાઉન્ટર પાસ વિતરણ', 'Counter Pass Distribution'), Colors.indigo.shade700, () {
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => CounterIssuanceScreen(locale: l, api: api)));
                 }),
                 const SizedBox(height: 14),
                 _bigButton(Icons.search, l.tr('પહેલા શોધો / રીપ્રિન્ટ', 'Search Existing / Reprint'), const Color(0xFF8A5A10), () {

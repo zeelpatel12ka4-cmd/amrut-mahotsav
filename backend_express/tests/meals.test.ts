@@ -196,7 +196,7 @@ describe('Meal deadline, edit lock, ownership & RPC error mapping', () => {
     expect(isMealSelectionEditingAllowed(locked, true, false)).toEqual({ allowed: false, reason: 'edits_locked' });
   });
 
-  it('locks editing only for another volunteer allocation, not own or admin', () => {
+  it('allows any volunteer to edit all 6 meals with defaultQty 1 for selected and 0 for unselected', () => {
     const mealTypes = CANONICAL_MEAL_TYPES.map((m, idx) => ({ ...m, id: `mt-${idx}` }));
     const selections = [
       { meal_type_id: 'mt-0', selected: true },
@@ -205,21 +205,22 @@ describe('Meal deadline, edit lock, ownership & RPC error mapping', () => {
     ];
     const allocations = [
       { meal_type_id: 'mt-0', allocated_qty: 3, allocated_by: 'vol-A', allocated_at: '2026-12-26T03:00:00Z', counter_id: null },
-      { meal_type_id: 'mt-1', allocated_qty: 2, allocated_by: 'vol-B', allocated_at: '2026-12-26T03:00:00Z', counter_id: null },
+      { meal_type_id: 'mt-1', allocated_qty: 0, allocated_by: null, allocated_at: null, counter_id: null },
     ];
-    const issuances = [{ meal_type_id: 'mt-0', issued_qty: 2 }];
+    const issuances = [{ meal_type_id: 'mt-0', issued_qty: 3 }];
 
-    const asVolA = buildRegistrationMealStatus({ mealTypes, selections, allocations, issuances, actorId: 'vol-A', actorRole: 'volunteer' });
-    expect(asVolA[0].remainingQty).toBe(1);
-    expect(asVolA[0].canEditAllocation).toBe(true);
-    expect(asVolA[0].requiresReasonToEdit).toBe(true);
-    expect(asVolA[1].canEditAllocation).toBe(false);
-    expect(asVolA[1].lockedByOtherVolunteer).toBe(true);
-    expect(asVolA[2].canEditAllocation).toBe(false); // unselected
+    const asVolB = buildRegistrationMealStatus({ mealTypes, selections, allocations, issuances, actorId: 'vol-B', actorRole: 'volunteer' });
+    expect(asVolB[0].defaultQty).toBe(3); // already allocated
+    expect(asVolB[0].canEditAllocation).toBe(true);
+    expect(asVolB[0].lockedByOtherVolunteer).toBe(false);
+    expect(asVolB[1].defaultQty).toBe(1); // selected, not yet allocated -> defaults to 1!
+    expect(asVolB[1].canEditAllocation).toBe(true);
+    expect(asVolB[2].defaultQty).toBe(0); // not selected -> defaults to 0 AND STILL editable!
+    expect(asVolB[2].canEditAllocation).toBe(true);
 
     const asAdmin = buildRegistrationMealStatus({ mealTypes, selections, allocations, issuances, actorId: 'adm-1', actorRole: 'admin' });
-    expect(asAdmin[1].canEditAllocation).toBe(true);
-    expect(asAdmin[1].lockedByOtherVolunteer).toBe(false);
+    expect(asAdmin[0].requiresReasonToEdit).toBe(true);
+    expect(asAdmin[2].canEditAllocation).toBe(true);
   });
 
   it('maps PostgreSQL RPC exceptions cleanly', () => {

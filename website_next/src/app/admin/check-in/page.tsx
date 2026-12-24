@@ -11,10 +11,10 @@ import {
   QrCode,
   Users,
   Utensils,
-  Store,
-  Lock,
   UserPlus,
   Download,
+  Minus,
+  Plus,
 } from 'lucide-react';
 import {
   API_BASE,
@@ -23,7 +23,6 @@ import {
   ApiError,
   type MealConfig,
   type MealCopy,
-  type MealCounter,
   type MealStatusRow,
   type MealType,
   type PublicConfig,
@@ -33,19 +32,18 @@ import { WebQrScanner } from '@/components/WebQrScanner';
 import { MealSelectionGrid } from '@/components/MealSelectionGrid';
 
 interface ResolvedPass {
-  registrationUuid: string;
-  registrationId: string;
+  kind: 'registered' | 'preregistered';
+  registrationUuid?: string;
+  alumniId?: string;
+  registrationId: string | null;
   fullName: string;
   schoolNameGu: string;
   schoolNameEn: string;
   lastStudyYear: number | null;
-  village?: string | null;
-  activeEventDate: string;
-  day1CheckedIn: boolean;
-  day2CheckedIn: boolean;
-  alreadyCheckedInToday: boolean;
+  checkedIn: boolean;
+  checkInTime?: string | null;
   mealConfig?: MealConfig;
-  meals?: MealStatusRow[];
+  meals: MealStatusRow[];
 }
 
 interface QuickMatch {
@@ -57,35 +55,57 @@ interface QuickMatch {
   schoolNameGu: string;
   schoolNameEn: string;
   lastStudyYear: number | null;
-  day1CheckedIn: boolean;
-  day2CheckedIn: boolean;
-  alreadyCheckedInToday: boolean;
+  checkedIn?: boolean;
+  day1CheckedIn?: boolean;
+  day2CheckedIn?: boolean;
+  checkedInTime?: string | null;
+  selectedMealCodes?: string[];
 }
 
-interface IssuanceHistoryRow {
-  id: string;
-  issued_qty: number;
-  issued_at: string;
-  note: string | null;
-  event_registrations?: { registration_id: string; full_name: string } | null;
-  meal_counters?: { code: string; name: string } | null;
-  profiles?: { full_name: string } | null;
+function buildDefaultMealsFromSelection(mealTypes: MealType[], selectedCodes: string[]): MealStatusRow[] {
+  const selSet = new Set(selectedCodes);
+  return mealTypes.map((m, idx) => {
+    const selected = selSet.has(m.code);
+    return {
+      mealTypeId: m.id ?? `tmp-${idx}`,
+      code: m.code,
+      eventDate: m.event_date,
+      mealSlot: m.meal_slot,
+      nameEn: m.name_en,
+      nameGu: m.name_gu,
+      subtitleEn: m.subtitle_en,
+      subtitleGu: m.subtitle_gu,
+      selected,
+      defaultQty: selected ? 1 : 0,
+      allocatedQty: 0,
+      issuedQty: 0,
+      remainingQty: 0,
+      allocatedBy: null,
+      allocatedByName: null,
+      allocatedAt: null,
+      deskCounterId: null,
+      canEditAllocation: true,
+      requiresReasonToEdit: false,
+      lockedByOtherVolunteer: false,
+    };
+  });
 }
 
 /**
- * Unified Volunteer & Staff Counter Console:
- *   Tab 1: Quick Mobile Check-in (attendance approval for Excel pre-registered + registered)
- *   Tab 2: Register Student (assisted walk-up registration -> auto-opens Check-in & Pass Allocation!)
- *   Tab 3: QR Scan -> Attendance + Volunteer Meal Quantity Allocation (desk-optional, selected meals ONLY)
- *   Tab 4: Counter Pass Issuance (assigned meal counter REQUIRED, atomic partial/full issuance)
+ * Unified Volunteer & Staff Desk Console (Single Check-in + All 6 Meals Auto-Issued):
+ *   Tab 1: Quick Mobile Lookup (shared-family safe -> opens unified Check-in & Meals)
+ *   Tab 2: Register Student (walk-up registration -> auto-opens unified Check-in & Meals)
+ *   Tab 3: QR / Check-in & Meals (one button marks Checked In + allocates & issues all 6 meals)
  */
 export default function AdminCheckInBackupPage() {
-  const [tab, setTab] = useState<'mobile' | 'register' | 'qr' | 'issue'>('qr');
+  const [tab, setTab] = useState<'mobile' | 'register' | 'qr'>('qr');
 
-  // Assisted walk-up registration state (for volunteers)
+  // Config & Assisted Walk-up Registration state
   const [schools, setSchools] = useState<PublicSchool[]>([]);
   const [mealTypes, setMealTypes] = useState<MealType[]>(FALLBACK_MEAL_TYPES);
+  const [mealConfig, setMealConfig] = useState<MealConfig>({ maxQtyPerMeal: 10, selectionDeadline: null, allowSelectionEdits: true });
   const [mealCopy, setMealCopy] = useState<MealCopy | undefined>(undefined);
+
   const [regFirstName, setRegFirstName] = useState('');
   const [regMobile, setRegMobile] = useState('');
   const [regSchoolId, setRegSchoolId] = useState('');
@@ -98,73 +118,50 @@ export default function AdminCheckInBackupPage() {
   const [regDupConflict, setRegDupConflict] = useState<{ existingRegistrationId?: string; message: string } | null>(null);
   const [lastRegisteredPdf, setLastRegisteredPdf] = useState<{ regId: string; href: string } | null>(null);
 
-  // QR scanner + allocation state
+  // Unified QR / Check-in & Meals state
   const [scanActive, setScanActive] = useState(false);
   const [manualQuery, setManualQuery] = useState('');
   const [resolved, setResolved] = useState<ResolvedPass | null>(null);
-  const [resolvedSource, setResolvedSource] = useState<'qr' | 'manual'>('qr');
-  const [selectedDate, setSelectedDate] = useState<string>('2026-12-26');
+  const [resolvedSource, setResolvedSource] = useState<'qr' | 'manual' | 'mobile'>('qr');
   const [qtyDraft, setQtyDraft] = useState<Record<string, string>>({});
   const [editReason, setEditReason] = useState('');
-  const [savingAlloc, setSavingAlloc] = useState(false);
+  const [savingUnified, setSavingUnified] = useState(false);
 
-  // Quick mobile state
+  // Quick Mobile Lookup state
   const [mobileQuery, setMobileQuery] = useState('');
-  const [activeEventDate, setActiveEventDate] = useState('');
   const [mobileMatches, setMobileMatches] = useState<QuickMatch[]>([]);
   const [mobileSearched, setMobileSearched] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
-
-  // Counter issuance state (separate from allocation!)
-  const [counters, setCounters] = useState<MealCounter[]>([]);
-  const [selectedCounterId, setSelectedCounterId] = useState('');
-  const [issueScanActive, setIssueScanActive] = useState(false);
-  const [issueManualId, setIssueManualId] = useState('');
-  const [issueMobileMatches, setIssueMobileMatches] = useState<{ id: string; registration_id: string; full_name: string; mobile_e164: string; village?: string | null; current_city?: string | null; last_study_year?: number | null; status: string; schools?: { name_en?: string; name_gu?: string } | null }[]>([]);
-  const [issueMobileSearched, setIssueMobileSearched] = useState(false);
-  const [issueResolved, setIssueResolved] = useState<ResolvedPass | null>(null);
-  const [issueQtyInput, setIssueQtyInput] = useState('1');
-  const [issueNote, setIssueNote] = useState('');
-  const [issuing, setIssuing] = useState(false);
-  const [history, setHistory] = useState<IssuanceHistoryRow[]>([]);
+  const [mobileSearching, setMobileSearching] = useState(false);
 
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'warn' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    apiRequest<MealCounter[]>('/meals/counters')
-      .then((list) => {
-        setCounters(list);
-        const firstAssigned = list.find((c) => c.assignedToMe && c.status === 'active');
-        if (firstAssigned) setSelectedCounterId(firstAssigned.id);
-      })
-      .catch(() => undefined);
     apiRequest<PublicConfig>('/config/public')
       .then((c) => {
         setSchools(c.schools ?? []);
         if (c.mealTypes?.length) setMealTypes(c.mealTypes);
+        if (c.mealConfig) setMealConfig(c.mealConfig);
         if (c.mealCopy) setMealCopy(c.mealCopy);
       })
       .catch(() => undefined);
   }, []);
 
-  const loadHistory = (counterId?: string) => {
-    const qs = counterId ? `?mealCounterId=${encodeURIComponent(counterId)}&limit=15` : '?limit=15';
-    apiRequest<IssuanceHistoryRow[]>(`/meals/issuances/history${qs}`)
-      .then(setHistory)
-      .catch(() => undefined);
-  };
-
-  useEffect(() => {
-    if (tab === 'issue') loadHistory(selectedCounterId || undefined);
-  }, [tab, selectedCounterId]);
-
-  const hydrateQtyDraft = (pass: ResolvedPass) => {
+  const hydrateQtyDraft = (meals: MealStatusRow[]) => {
     const draft: Record<string, string> = {};
-    for (const m of pass.meals ?? []) {
-      draft[m.code] = String(m.allocatedQty ?? 0);
+    for (const m of meals) {
+      const def = m.allocatedQty > 0 ? m.allocatedQty : (m.defaultQty ?? (m.selected ? 1 : 0));
+      draft[m.code] = String(def);
     }
     setQtyDraft(draft);
     setEditReason('');
+  };
+
+  const adjustQty = (code: string, delta: number, maxQty: number) => {
+    setQtyDraft((prev) => {
+      const cur = Number(prev[code] ?? '0');
+      const next = Math.max(0, Math.min(maxQty, (Number.isFinite(cur) ? cur : 0) + delta));
+      return { ...prev, [code]: String(next) };
+    });
   };
 
   const lookupMobile = async (e: React.FormEvent) => {
@@ -172,191 +169,179 @@ export default function AdminCheckInBackupPage() {
     if (mobileQuery.trim().length < 6) return;
     setFeedback(null);
     setMobileSearched(false);
+    setMobileSearching(true);
     try {
-      const data = await apiRequest<{ activeEventDate: string; matches: QuickMatch[] }>('/quick-checkin/lookup', {
+      const data = await apiRequest<{ matches: QuickMatch[]; mealTypes?: MealType[] }>('/quick-checkin/lookup', {
         method: 'POST',
         body: JSON.stringify({ mobile: mobileQuery.trim() }),
       });
-      setActiveEventDate(data.activeEventDate);
+      if (data.mealTypes?.length) setMealTypes(data.mealTypes);
       setMobileMatches(data.matches);
       setMobileSearched(true);
     } catch (err) {
       setMobileMatches([]);
       setMobileSearched(true);
       setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'Mobile lookup failed' });
-    }
-  };
-
-  const confirmMobileCheckIn = async (m: QuickMatch) => {
-    setBusyId(m.id);
-    setFeedback(null);
-    try {
-      const res = await apiRequest<{ id: string; registrationId: string; fullName: string; eventDate: string; promoted: boolean }>(
-        '/quick-checkin/confirm',
-        {
-          method: 'POST',
-          body: JSON.stringify({ kind: m.kind, id: m.id, mode: 'check_in', eventDate: activeEventDate || undefined }),
-        },
-      );
-      setFeedback({
-        kind: 'success',
-        text: `Checked in ${res.fullName} → ${res.registrationId} (${res.eventDate})${res.promoted ? ' • Promoted from Excel' : ''}!`,
-      });
-      setMobileMatches((prev) =>
-        prev.map((row) =>
-          row.id === m.id
-            ? { ...row, kind: 'registered', id: res.id, registrationId: res.registrationId, alreadyCheckedInToday: true }
-            : row,
-        ),
-      );
-    } catch (err) {
-      if (err instanceof ApiError && err.code === 'ALREADY_CHECKED_IN') {
-        setFeedback({ kind: 'warn', text: `${err.messageGu ?? ''} Already checked in today.` });
-      } else {
-        setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Check-in failed' });
-      }
     } finally {
-      setBusyId(null);
+      setMobileSearching(false);
     }
   };
 
-  const resolvePass = async (payload: { qrToken?: string; registrationId?: string }, src: 'qr' | 'manual', target: 'alloc' | 'issue') => {
+  const openMobileMatchInUnified = async (m: QuickMatch) => {
+    setFeedback(null);
+    if (m.kind === 'registered' && m.registrationId) {
+      await resolvePass({ registrationId: m.registrationId }, 'mobile');
+      setTab('qr');
+      return;
+    }
+    // Pre-registered Excel alumnus: open directly in unified Check-in & 6-Meal panel
+    // (promoted atomically ONLY when volunteer clicks Confirm Check-in & Issue Passes!)
+    const meals = buildDefaultMealsFromSelection(mealTypes, m.selectedMealCodes ?? []);
+    setResolved({
+      kind: 'preregistered',
+      alumniId: m.id,
+      registrationId: null,
+      fullName: m.fullName,
+      schoolNameGu: m.schoolNameGu,
+      schoolNameEn: m.schoolNameEn,
+      lastStudyYear: m.lastStudyYear,
+      checkedIn: false,
+      checkInTime: null,
+      mealConfig,
+      meals,
+    });
+    setResolvedSource('mobile');
+    hydrateQtyDraft(meals);
+    setTab('qr');
+  };
+
+  const resolvePass = async (payload: { qrToken?: string; registrationId?: string }, src: 'qr' | 'manual' | 'mobile') => {
     setFeedback(null);
     try {
-      const data = await apiRequest<ResolvedPass>('/check-ins/resolve', {
+      const data = await apiRequest<{
+        registrationUuid: string;
+        registrationId: string;
+        fullName: string;
+        schoolNameGu: string;
+        schoolNameEn: string;
+        lastStudyYear: number | null;
+        checkedIn?: boolean;
+        checkInTime?: string | null;
+        day1CheckedIn?: boolean;
+        day2CheckedIn?: boolean;
+        mealConfig?: MealConfig;
+        meals?: MealStatusRow[];
+      }>('/check-ins/resolve', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      if (target === 'alloc') {
-        setResolved(data);
-        setResolvedSource(src);
-        setSelectedDate(data.activeEventDate);
-        hydrateQtyDraft(data);
-        setScanActive(false);
-      } else {
-        setIssueResolved(data);
-        setIssueScanActive(false);
-        const counter = counters.find((c) => c.id === selectedCounterId);
-        const targetMeal = (data.meals ?? []).find((m) => m.mealTypeId === counter?.meal_type_id);
-        setIssueQtyInput(String(Math.max(1, targetMeal?.remainingQty ?? 1)));
-      }
-    } catch (e) {
-      setFeedback({ kind: 'error', text: e instanceof ApiError ? `${e.messageGu ?? ''} ${e.message}` : 'Resolve failed' });
-    }
-  };
-
-  const confirmCheckIn = async (method: 'qr_web' | 'manual_web') => {
-    if (!resolved) return;
-    try {
-      await apiRequest('/check-ins', {
-        method: 'POST',
-        body: JSON.stringify({
-          registrationUuid: resolved.registrationUuid,
-          eventDate: selectedDate || resolved.activeEventDate,
-          method,
-        }),
+      const meals = data.meals && data.meals.length > 0 ? data.meals : buildDefaultMealsFromSelection(mealTypes, []);
+      const isCheckedIn = Boolean(data.checkedIn || data.day1CheckedIn || data.day2CheckedIn);
+      setResolved({
+        kind: 'registered',
+        registrationUuid: data.registrationUuid,
+        registrationId: data.registrationId,
+        fullName: data.fullName,
+        schoolNameGu: data.schoolNameGu,
+        schoolNameEn: data.schoolNameEn,
+        lastStudyYear: data.lastStudyYear,
+        checkedIn: isCheckedIn,
+        checkInTime: data.checkInTime ?? null,
+        mealConfig: data.mealConfig ?? mealConfig,
+        meals,
       });
-      setFeedback({ kind: 'success', text: `Attendance checked in for ${resolved.fullName} (${resolved.registrationId}) on ${selectedDate}.` });
-      setResolved((prev) => prev ? {
-        ...prev,
-        day1CheckedIn: selectedDate === '2026-12-26' ? true : prev.day1CheckedIn,
-        day2CheckedIn: selectedDate === '2026-12-27' ? true : prev.day2CheckedIn,
-      } : null);
+      setResolvedSource(src);
+      hydrateQtyDraft(meals);
+      setScanActive(false);
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'ALREADY_CHECKED_IN') {
-        setFeedback({ kind: 'warn', text: `${e.messageGu ?? ''} Already checked in for ${selectedDate}.` });
-      } else {
-        setFeedback({ kind: 'error', text: e instanceof Error ? e.message : 'Check-in failed' });
-      }
+      setFeedback({ kind: 'error', text: e instanceof ApiError ? `${e.messageGu ?? ''} ${e.message}` : 'Lookup failed' });
     }
   };
 
-  const saveMealAllocations = async () => {
+  const confirmUnifiedCheckInAndMeals = async () => {
     if (!resolved) return;
-    const maxQty = resolved.mealConfig?.maxQtyPerMeal ?? 10;
-    const editableMeals = (resolved.meals ?? []).filter((m) => m.selected && m.canEditAllocation);
-    if (editableMeals.length === 0) {
-      setFeedback({ kind: 'warn', text: 'No editable selected meals to allocate.' });
-      return;
-    }
-
-    const payloadItems: { mealCode: string; quantity: number }[] = [];
+    const maxQty = resolved.mealConfig?.maxQtyPerMeal ?? mealConfig.maxQtyPerMeal ?? 10;
+    const allocations: { mealCode: string; quantity: number }[] = [];
     let needsReason = false;
-    for (const m of editableMeals) {
+
+    for (const m of resolved.meals) {
       const raw = qtyDraft[m.code] ?? '0';
       const qty = Number(raw);
       if (!Number.isInteger(qty) || qty < 0 || qty > maxQty) {
-        setFeedback({ kind: 'error', text: `Invalid quantity for ${m.nameEn}: enter integer 0 to ${maxQty}.` });
+        setFeedback({ kind: 'error', text: `Invalid quantity for ${m.nameEn}: enter a whole number between 0 and ${maxQty}.` });
         return;
       }
-      if (m.allocatedQty > 0 && qty !== m.allocatedQty) needsReason = true;
-      payloadItems.push({ mealCode: m.code, quantity: qty });
+      if (qty < m.issuedQty) needsReason = true;
+      allocations.push({ mealCode: m.code, quantity: qty });
     }
+
     if (needsReason && editReason.trim().length < 3) {
-      setFeedback({ kind: 'error', text: 'Please enter a reason (min 3 characters) when changing an existing allocation.' });
+      setFeedback({ kind: 'error', text: 'Admin reason (min 3 characters) is required when reducing an already-issued quantity.' });
       return;
     }
 
-    setSavingAlloc(true);
-    setFeedback(null);
-    try {
-      const res = await apiRequest<{ meals: MealStatusRow[]; maxQtyPerMeal: number }>('/meals/allocations', {
-        method: 'POST',
-        body: JSON.stringify({
-          registrationUuid: resolved.registrationUuid,
-          allocations: payloadItems,
-          reason: editReason.trim() || null,
-        }),
-      });
-      setResolved((prev) => prev ? { ...prev, meals: res.meals } : null);
-      hydrateQtyDraft({ ...resolved, meals: res.meals });
-      setFeedback({ kind: 'success', text: `Saved meal pass allocations for ${resolved.fullName} (${resolved.registrationId}). Physical passes are NOT marked collected until issued at meal counters.` });
-    } catch (e) {
-      setFeedback({ kind: 'error', text: e instanceof ApiError ? `${e.messageGu ?? ''} ${e.message}` : 'Allocation failed' });
-    } finally {
-      setSavingAlloc(false);
-    }
-  };
+    const method = resolvedSource === 'qr'
+      ? 'qr_web'
+      : resolvedSource === 'mobile'
+        ? 'volunteer_mobile_checkin'
+        : 'manual_web';
 
-  const issuePasses = async () => {
-    if (!issueResolved || !selectedCounterId) return;
-    const qty = Number(issueQtyInput);
-    if (!Number.isInteger(qty) || qty <= 0) {
-      setFeedback({ kind: 'error', text: 'Enter a positive integer pass quantity to issue.' });
-      return;
-    }
-    setIssuing(true);
+    setSavingUnified(true);
     setFeedback(null);
     try {
       const res = await apiRequest<{
-        replayed: boolean;
-        meal_code: string;
-        allocated_qty: number;
-        issued_now: number;
-        total_issued: number;
-        remaining_qty: number;
-      }>('/meals/issuances', {
+        registrationUuid: string;
+        registrationId: string;
+        fullName: string;
+        promoted: boolean;
+        checkedIn: boolean;
+        checkedInNow: boolean;
+        checkInTime?: string | null;
+        totalMealsIssued: number;
+        meals: MealStatusRow[];
+        mealConfig?: MealConfig;
+      }>('/check-ins/complete-with-meals', {
         method: 'POST',
-        idempotencyKey: `issue-${issueResolved.registrationUuid}-${selectedCounterId}-${Date.now()}`,
         body: JSON.stringify({
-          registrationUuid: issueResolved.registrationUuid,
-          mealCounterId: selectedCounterId,
-          issueQty: qty,
-          note: issueNote.trim() || null,
+          ...(resolved.kind === 'preregistered'
+            ? { kind: 'preregistered', id: resolved.alumniId }
+            : { kind: 'registered', registrationUuid: resolved.registrationUuid }),
+          allocations,
+          method,
+          ...(editReason.trim() ? { reason: editReason.trim() } : {}),
         }),
       });
+
+      const refreshedMeals = res.meals ?? resolved.meals;
+      setResolved((prev) => prev ? {
+        ...prev,
+        kind: 'registered',
+        registrationUuid: res.registrationUuid,
+        registrationId: res.registrationId,
+        checkedIn: true,
+        checkInTime: res.checkInTime ?? prev.checkInTime ?? new Date().toISOString(),
+        mealConfig: res.mealConfig ?? prev.mealConfig,
+        meals: refreshedMeals,
+      } : null);
+      hydrateQtyDraft(refreshedMeals);
+
+      // Update Quick Mobile match badge in place if user goes back to tab
+      setMobileMatches((prev) =>
+        prev.map((row) =>
+          (resolved.alumniId && row.id === resolved.alumniId) || row.registrationId === res.registrationId
+            ? { ...row, kind: 'registered', id: res.registrationUuid, registrationId: res.registrationId, checkedIn: true }
+            : row,
+        ),
+      );
+
       setFeedback({
         kind: 'success',
-        text: `Issued ${res.issued_now} pass(es) • Total Issued: ${res.total_issued}/${res.allocated_qty} • Remaining: ${res.remaining_qty}.`,
+        text: `${res.checkedInNow ? 'Checked in' : 'Updated'} ${res.fullName} (${res.registrationId})${res.promoted ? ' • Promoted from Excel' : ''} — Total ${res.totalMealsIssued} meal pass(es) issued automatically!`,
       });
-      setIssueNote('');
-      // Refresh attendee meal state & counter history
-      await resolvePass({ registrationId: issueResolved.registrationId }, 'manual', 'issue');
-      loadHistory(selectedCounterId);
     } catch (e) {
-      setFeedback({ kind: 'error', text: e instanceof ApiError ? `${e.messageGu ?? ''} ${e.message}` : 'Issuance failed' });
+      setFeedback({ kind: 'error', text: e instanceof ApiError ? `${e.messageGu ?? ''} ${e.message}` : 'Save failed' });
     } finally {
-      setIssuing(false);
+      setSavingUnified(false);
     }
   };
 
@@ -410,7 +395,6 @@ export default function AdminCheckInBackupPage() {
       const pdfHref = `${API_BASE}/registrations/${encodeURIComponent(res.id)}/id-card.pdf?token=${encodeURIComponent(res.capabilityToken)}`;
       setLastRegisteredPdf({ regId: res.registrationId, href: pdfHref });
 
-      // Reset form & prepare fresh idempotency key for the next walk-up student
       setRegFirstName('');
       setRegMobile('');
       setRegSchoolId('');
@@ -420,19 +404,11 @@ export default function AdminCheckInBackupPage() {
       setRegMeals([]);
       setRegIdemKey(`volweb-${crypto.randomUUID()}`);
 
-      // Immediately load the newly registered attendee into the Check-in & Meal Allocation card!
-      const data = await apiRequest<ResolvedPass>('/check-ins/resolve', {
-        method: 'POST',
-        body: JSON.stringify({ registrationId: res.registrationId }),
-      });
-      setResolved(data);
-      setResolvedSource('manual');
-      setSelectedDate(data.activeEventDate);
-      hydrateQtyDraft(data);
+      await resolvePass({ registrationId: res.registrationId }, 'manual');
       setTab('qr');
       setFeedback({
         kind: 'success',
-        text: `Registered ${data.fullName} → ${data.registrationId}! Confirm Check-in and enter Meal Pass quantities below, then send attendee to the Meal Counter.`,
+        text: `Registered ${nameTrim} → ${res.registrationId}! Review the 6 meal quantities below and click "Confirm Check-in & Issue Meal Passes".`,
       });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'POSSIBLE_DUPLICATE_FOUND') {
@@ -449,47 +425,24 @@ export default function AdminCheckInBackupPage() {
     }
   };
 
-  const lookupForIssue = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = issueManualId.trim();
-    if (!q || !selectedCounterId) return;
-    setFeedback(null);
-    setIssueMobileMatches([]);
-    setIssueMobileSearched(false);
-    setIssueResolved(null);
-
-    const looksLikePhone = !q.toUpperCase().startsWith('AM') && /^\+?[\d\s()-]{6,}$/.test(q);
-    if (looksLikePhone) {
-      try {
-        const list = await apiRequest<{ id: string; registration_id: string; full_name: string; mobile_e164: string; village?: string | null; current_city?: string | null; last_study_year?: number | null; status: string; schools?: { name_en?: string; name_gu?: string } | null }[]>(
-          `/registrations/search?q=${encodeURIComponent(q)}&pageSize=20`,
-        );
-        const active = (list ?? []).filter((r) => r.status !== 'deactivated');
-        setIssueMobileMatches(active);
-        setIssueMobileSearched(true);
-        if (active.length === 0) {
-          setFeedback({ kind: 'warn', text: 'No registered attendee found for this mobile number.' });
-        }
-      } catch (err) {
-        setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'Mobile lookup failed' });
-      }
-      return;
-    }
-
-    await resolvePass({ registrationId: q }, 'manual', 'issue');
-  };
-
-  const activeCounter = counters.find((c) => c.id === selectedCounterId) ?? null;
-  const activeCounterMeal = issueResolved?.meals?.find((m) => m.mealTypeId === activeCounter?.meal_type_id) ?? null;
+  const totalDraftPasses = resolved
+    ? resolved.meals.reduce((s, m) => s + Math.max(0, Number(qtyDraft[m.code] ?? '0') || 0), 0)
+    : 0;
+  const reducingIssued = resolved
+    ? resolved.meals.some((m) => (Number(qtyDraft[m.code] ?? '0') || 0) < m.issuedQty)
+    : false;
+  const maxAllowedQty = resolved?.mealConfig?.maxQtyPerMeal ?? mealConfig.maxQtyPerMeal ?? 10;
 
   return (
     <div className="max-w-3xl mx-auto space-y-5">
       <div>
-        <h1 className="text-2xl font-bold text-[#3d0b16]">Check-in, Meal Allocation &amp; Counter Distribution</h1>
-        <p className="text-xs text-[#6a5256]">Attendance, quantity allocation (desk-optional), and physical counter issuance are separate audited operations.</p>
+        <h1 className="text-2xl font-bold text-[#3d0b16]">Check-in &amp; Meal Pass Desk</h1>
+        <p className="text-xs text-[#6a5256]">
+          One check-in covers the whole event (26 &amp; 27 Dec). Edit any of the 6 meals and issue passes in one click — no separate meal counter needed.
+        </p>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#f0e5d2] p-1 rounded-xl">
+      <div className="grid grid-cols-3 gap-2 bg-[#f0e5d2] p-1 rounded-xl">
         <button
           type="button"
           onClick={() => setTab('mobile')}
@@ -515,16 +468,7 @@ export default function AdminCheckInBackupPage() {
             tab === 'qr' ? 'bg-white text-[#6b1426] shadow-sm' : 'text-[#6a5256]'
           }`}
         >
-          <QrCode className="w-4 h-4" /> QR / Allocate
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('issue')}
-          className={`flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs sm:text-sm font-bold transition ${
-            tab === 'issue' ? 'bg-white text-[#6b1426] shadow-sm' : 'text-[#6a5256]'
-          }`}
-        >
-          <Store className="w-4 h-4" /> Counter Issue
+          <QrCode className="w-4 h-4" /> QR / Check-in
         </button>
       </div>
 
@@ -552,8 +496,8 @@ export default function AdminCheckInBackupPage() {
               placeholder="Enter mobile number (e.g. 9876543210)"
               className="flex-1 rounded-xl border border-[#d6c5a9] px-3 py-2.5 text-sm"
             />
-            <button type="submit" className="inline-flex items-center gap-1 rounded-xl bg-[#6b1426] text-white px-4 py-2.5 text-sm font-bold">
-              <Search className="w-4 h-4" /> Find
+            <button type="submit" disabled={mobileSearching} className="inline-flex items-center gap-1 rounded-xl bg-[#6b1426] text-white px-4 py-2.5 text-sm font-bold">
+              <Search className="w-4 h-4" /> {mobileSearching ? '...' : 'Find'}
             </button>
           </form>
 
@@ -566,37 +510,42 @@ export default function AdminCheckInBackupPage() {
           {mobileMatches.length > 1 && (
             <div className="rounded-xl bg-[#fff8e6] border border-[#dfb85d] px-4 py-2.5 text-xs text-[#4a2b0d] flex items-center gap-2">
               <Users className="w-4 h-4 shrink-0" />
-              <span>{mobileMatches.length} records share this mobile number — verify the name before marking attendance.</span>
+              <span>{mobileMatches.length} records share this mobile number — verify the name before opening check-in.</span>
             </div>
           )}
 
-          {mobileMatches.map((m) => (
-            <div key={`${m.kind}-${m.id}`} className="bg-white rounded-2xl border border-[#eadbc1] p-4 shadow-sm space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="font-bold text-base text-[#3d0b16]">{m.fullName}</div>
-                  <div className="text-xs text-[#6a5256]">
-                    {m.schoolNameEn || m.schoolNameGu || '—'} • Batch {m.lastStudyYear ?? '—'} • {m.maskedMobile}
+          {mobileMatches.map((m) => {
+            const done = Boolean(m.checkedIn || m.day1CheckedIn || m.day2CheckedIn);
+            return (
+              <div key={`${m.kind}-${m.id}`} className="bg-white rounded-2xl border border-[#eadbc1] p-4 shadow-sm space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-base text-[#3d0b16]">{m.fullName}</div>
+                    <div className="text-xs text-[#6a5256]">
+                      {m.schoolNameEn || m.schoolNameGu || '—'} • Batch {m.lastStudyYear ?? '—'} • {m.maskedMobile}
+                    </div>
+                  </div>
+                  <div className="flex flex-col items-end gap-1">
+                    <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${m.kind === 'registered' ? 'bg-blue-100 text-blue-900' : 'bg-[#f6ebd1] text-[#6b1426]'}`}>
+                      {m.kind === 'registered' ? m.registrationId : 'Pre-reg'}
+                    </span>
+                    {done && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                        Checked In
+                      </span>
+                    )}
                   </div>
                 </div>
-                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${m.kind === 'registered' ? 'bg-blue-100 text-blue-900' : 'bg-[#f6ebd1] text-[#6b1426]'}`}>
-                  {m.kind === 'registered' ? m.registrationId : 'Pre-reg'}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => void openMobileMatchInUnified(m)}
+                  className="w-full rounded-xl bg-[#6b1426] text-white py-2.5 text-sm font-bold hover:bg-[#5e1020]"
+                >
+                  {done ? 'Edit / Add Meal Passes →' : 'Open Check-in & Meal Passes →'}
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={m.alreadyCheckedInToday || busyId === m.id}
-                onClick={() => void confirmMobileCheckIn(m)}
-                className="w-full rounded-xl bg-emerald-700 text-white py-2.5 text-sm font-bold hover:bg-emerald-800 disabled:bg-amber-600"
-              >
-                {m.alreadyCheckedInToday
-                  ? `Already Checked In (${activeEventDate})`
-                  : busyId === m.id
-                    ? 'Marking...'
-                    : `Confirm Check-in (${activeEventDate})`}
-              </button>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -607,10 +556,10 @@ export default function AdminCheckInBackupPage() {
         >
           <div className="border-b border-[#f0e5d2] pb-2.5">
             <h2 className="font-bold text-base text-[#3d0b16] flex items-center gap-2">
-              <UserPlus className="w-4 h-4 text-[#6b1426]" /> Assisted Student Registration (Volunteer Desk)
+              <UserPlus className="w-4 h-4 text-[#6b1426]" /> Assisted Student Registration
             </h2>
             <p className="text-xs text-[#6a5256] mt-0.5">
-              Register a walk-up attendee who cannot self-register. After saving, this jumps straight to Check-in &amp; Meal Pass Allocation so they can go directly to the Meal Counter.
+              Register a walk-up attendee who cannot self-register. After saving, this opens the Check-in &amp; 6-Meal Pass screen automatically.
             </p>
           </div>
 
@@ -721,7 +670,7 @@ export default function AdminCheckInBackupPage() {
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#6b1426] text-white py-3.5 text-sm font-bold hover:bg-[#5e1020] disabled:opacity-60"
           >
             <UserPlus className="w-4 h-4" />
-            {regSubmitting ? 'Registering...' : 'Register & Proceed to Check-in / Pass Verification →'}
+            {regSubmitting ? 'Registering...' : 'Register & Proceed to Check-in / Meal Passes →'}
           </button>
         </form>
       )}
@@ -733,16 +682,16 @@ export default function AdminCheckInBackupPage() {
               <h2 className="font-bold text-sm">Scan QR or Lookup Registration ID</h2>
               <button
                 type="button"
-                onClick={() => { setScanActive((s) => !s); }}
+                onClick={() => setScanActive((s) => !s)}
                 className="text-xs font-semibold text-[#6b1426] underline"
               >
                 {scanActive ? 'Pause Camera' : 'Open Camera'}
               </button>
             </div>
-            {scanActive && <WebQrScanner active={scanActive} onDecoded={(txt) => void resolvePass({ qrToken: txt }, 'qr', 'alloc')} />}
+            {scanActive && <WebQrScanner active={scanActive} onDecoded={(txt) => void resolvePass({ qrToken: txt }, 'qr')} />}
 
             <form
-              onSubmit={(e) => { e.preventDefault(); if (manualQuery.trim()) void resolvePass({ registrationId: manualQuery.trim() }, 'manual', 'alloc'); }}
+              onSubmit={(e) => { e.preventDefault(); if (manualQuery.trim()) void resolvePass({ registrationId: manualQuery.trim() }, 'manual'); }}
               className="flex gap-2 pt-2 border-t border-[#f0e5d2]"
             >
               <input
@@ -759,10 +708,10 @@ export default function AdminCheckInBackupPage() {
 
           {resolved && (
             <div className="space-y-4">
-              {lastRegisteredPdf && lastRegisteredPdf.regId === resolved.registrationId && (
+              {lastRegisteredPdf && resolved.registrationId && lastRegisteredPdf.regId === resolved.registrationId && (
                 <div className="rounded-2xl bg-[#fff8e6] border border-[#dfb85d] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4a2b0d]">
                   <span className="font-semibold">
-                    Walk-up registration complete for <strong>{resolved.registrationId}</strong>! Mark Check-in and set Meal Pass quantities below.
+                    Walk-up registration complete for <strong>{resolved.registrationId}</strong>!
                   </span>
                   <div className="flex gap-2">
                     <a
@@ -783,340 +732,140 @@ export default function AdminCheckInBackupPage() {
                   </div>
                 </div>
               )}
-              {/* Attendance Card */}
-              <div className="bg-white rounded-2xl border-2 border-[#c8962e] p-5 shadow-md space-y-3">
-                <div className="flex flex-wrap justify-between items-center gap-2">
-                  <span className="font-mono text-sm font-bold text-[#6b1426] bg-[#f6ebd1] px-3 py-1 rounded-lg">{resolved.registrationId}</span>
-                  <select
-                    value={selectedDate}
-                    onChange={(e) => setSelectedDate(e.target.value)}
-                    className="rounded-lg border border-[#d6c5a9] px-2.5 py-1 text-xs font-semibold bg-white"
-                  >
-                    <option value="2026-12-26">Day 1 (2026-12-26)</option>
-                    <option value="2026-12-27">Day 2 (2026-12-27)</option>
-                  </select>
-                </div>
-                <div className="text-xl font-bold text-[#3d0b16]">{resolved.fullName}</div>
-                <div className="text-xs text-[#6a5256]">
-                  {resolved.schoolNameGu} • Batch {resolved.lastStudyYear ?? '—'}{resolved.village ? ` • ${resolved.village}` : ''}
-                </div>
-                <div className="flex gap-2 text-xs">
-                  <span className={`px-2.5 py-1 rounded-full ${resolved.day1CheckedIn ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
-                    Day 1: {resolved.day1CheckedIn ? 'Checked In' : 'Pending'}
-                  </span>
-                  <span className={`px-2.5 py-1 rounded-full ${resolved.day2CheckedIn ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
-                    Day 2: {resolved.day2CheckedIn ? 'Checked In' : 'Pending'}
-                  </span>
-                </div>
-                {(() => {
-                  const doneForSelected = selectedDate === '2026-12-27' ? resolved.day2CheckedIn : resolved.day1CheckedIn;
-                  return (
-                    <div className="flex flex-wrap gap-2 items-center">
-                      <button
-                        type="button"
-                        disabled={doneForSelected}
-                        onClick={() => void confirmCheckIn(resolvedSource === 'manual' ? 'manual_web' : 'qr_web')}
-                        className="flex-1 rounded-xl bg-emerald-700 text-white py-2.5 font-bold text-sm hover:bg-emerald-800 disabled:bg-amber-600"
-                      >
-                        {doneForSelected
-                          ? `Already Checked In (${selectedDate})`
-                          : `${resolvedSource === 'manual' ? 'Manual Check-In' : 'Confirm QR Check-In'} (${selectedDate})`}
-                      </button>
-                      {doneForSelected && (
-                        <Link href="/admin/attendance" className="text-xs text-[#6b1426] underline">
-                          Reverse →
-                        </Link>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
 
-              {/* Volunteer Meal Quantity Allocation Card (NO meal counter needed!) */}
-              <div className="bg-white rounded-2xl border border-[#dfb85d] p-5 shadow-md space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#f0e5d2] pb-2.5">
+              {/* Unified Attendee Header + Single Check-in Status + All 6 Editable Meals */}
+              <div className="bg-white rounded-2xl border-2 border-[#6b1426] p-5 shadow-md space-y-4">
+                <div className="flex flex-wrap justify-between items-start gap-2 border-b border-[#f0e5d2] pb-3">
                   <div>
-                    <h3 className="flex items-center gap-1.5 text-base font-bold text-[#6b1426]">
-                      <Utensils className="w-4 h-4" /> Volunteer Meal Quantity Allocation
-                    </h3>
-                    <p className="text-[11px] text-[#6a5256]">
-                      Attendee selected meals only. Enter pass quantities for <strong>selected</strong> meals (0 to {resolved.mealConfig?.maxQtyPerMeal ?? 10}). Desk counter assignment is not required for allocation.
-                    </p>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-bold text-[#6b1426] bg-[#f6ebd1] px-2.5 py-1 rounded-lg">
+                        {resolved.registrationId ?? 'Pre-registered (Excel)'}
+                      </span>
+                      <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                        resolved.checkedIn ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                      }`}>
+                        {resolved.checkedIn ? 'Checked In ✓' : 'Not Checked In'}
+                      </span>
+                    </div>
+                    <div className="text-xl font-bold text-[#3d0b16] mt-1.5">{resolved.fullName}</div>
+                    <div className="text-xs text-[#6a5256]">
+                      {resolved.schoolNameGu || resolved.schoolNameEn || '—'} • Batch {resolved.lastStudyYear ?? '—'}
+                      {resolved.checkInTime && ` • Checked in ${new Date(resolved.checkInTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setResolved(null)}
+                    className="text-xs font-semibold text-[#6b1426] underline"
+                  >
+                    Scan / Search Next
+                  </button>
+                </div>
+
+                <div>
+                  <h3 className="flex items-center gap-1.5 text-sm font-bold text-[#6b1426]">
+                    <Utensils className="w-4 h-4" /> All 6 Meal Passes (26 &amp; 27 Dec) — Editable
+                  </h3>
+                  <p className="text-[11px] text-[#6a5256] mt-0.5">
+                    Pre-selected meals default to <strong>1</strong>; unselected meals default to <strong>0</strong>. You can add or update any meal on the spot (max {maxAllowedQty} per meal).
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {(resolved.meals ?? []).map((m) => (
-                    <div
-                      key={m.code}
-                      className={`rounded-xl border p-3.5 space-y-2 ${
-                        !m.selected
-                          ? 'bg-gray-50 border-gray-200 opacity-65'
-                          : m.lockedByOtherVolunteer
-                            ? 'bg-amber-50/70 border-amber-300'
-                            : 'bg-[#fffaf0] border-[#d7b159]'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-[10px] font-bold uppercase text-[#7a5c54]">
-                            {m.eventDate === '2026-12-26' ? '26 Dec (Day 1)' : '27 Dec (Day 2)'}
+                  {resolved.meals.map((m) => {
+                    const currentVal = Number(qtyDraft[m.code] ?? '0') || 0;
+                    return (
+                      <div
+                        key={m.code}
+                        className={`rounded-xl border p-3.5 space-y-2 transition ${
+                          currentVal > 0
+                            ? 'bg-[#fffaf0] border-[#d7b159]'
+                            : 'bg-gray-50 border-gray-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="text-[10px] font-bold uppercase text-[#7a5c54]">
+                              {m.eventDate === '2026-12-26' ? '26 Dec 2026' : '27 Dec 2026'}
+                            </div>
+                            <div className="text-sm font-bold text-[#3d0b16]">{m.nameEn}</div>
+                            <div className="text-[11px] text-[#6a5256]">{m.nameGu}</div>
                           </div>
-                          <div className="text-sm font-bold text-[#3d0b16]">{m.nameEn}</div>
-                          <div className="text-[11px] text-[#6a5256]">{m.nameGu}</div>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                            m.selected ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-600'
+                          }`}>
+                            {m.selected ? 'Pre-selected' : 'Not selected'}
+                          </span>
                         </div>
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                          m.selected ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-600'
-                        }`}>
-                          {m.selected ? 'Selected' : 'Not Selected'}
-                        </span>
-                      </div>
 
-                      {m.selected ? (
-                        <div className="space-y-1.5">
-                          <div className="flex items-center gap-2">
-                            <label className="text-xs font-semibold text-[#3d0b16]">Qty:</label>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              aria-label={`Decrease ${m.nameEn}`}
+                              onClick={() => adjustQty(m.code, -1, maxAllowedQty)}
+                              className="w-8 h-8 rounded-lg border border-[#d6c5a9] bg-white flex items-center justify-center hover:bg-[#f6ebd1]"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
                             <input
                               type="number"
-                              min={m.issuedQty}
-                              max={resolved.mealConfig?.maxQtyPerMeal ?? 10}
-                              disabled={!m.canEditAllocation}
-                              value={qtyDraft[m.code] ?? String(m.allocatedQty)}
+                              min={0}
+                              max={maxAllowedQty}
+                              value={qtyDraft[m.code] ?? '0'}
                               onChange={(e) => setQtyDraft((prev) => ({ ...prev, [m.code]: e.target.value }))}
-                              className="w-24 rounded-lg border border-[#d6c5a9] bg-white px-2.5 py-1.5 text-sm font-bold disabled:bg-gray-100"
+                              className="w-16 rounded-lg border border-[#d6c5a9] bg-white px-2 py-1 text-center text-sm font-bold"
                             />
-                            <span className="text-[11px] text-[#6a5256]">
-                              Issued: <strong>{m.issuedQty}</strong> • Rem: <strong>{m.remainingQty}</strong>
-                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Increase ${m.nameEn}`}
+                              onClick={() => adjustQty(m.code, 1, maxAllowedQty)}
+                              className="w-8 h-8 rounded-lg border border-[#d6c5a9] bg-white flex items-center justify-center hover:bg-[#f6ebd1]"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
                           </div>
-                          {m.allocatedQty > 0 && (
-                            <div className="text-[10px] text-[#7a5c54] flex items-center gap-1">
-                              {m.lockedByOtherVolunteer && <Lock className="w-3 h-3 text-amber-700" />}
-                              <span>
-                                Saved: {m.allocatedQty} by {m.allocatedByName ?? 'Volunteer'}
-                                {m.lockedByOtherVolunteer ? ' (locked — Admin edit only)' : ''}
-                              </span>
-                            </div>
-                          )}
+                          <span className="text-[11px] text-[#6a5256]">
+                            Issued: <strong>{m.issuedQty}</strong>
+                          </span>
                         </div>
-                      ) : (
-                        <div className="text-xs italic text-gray-500">Disabled — not selected by attendee.</div>
-                      )}
-                    </div>
-                  ))}
+                      </div>
+                    );
+                  })}
                 </div>
 
-                {(resolved.meals ?? []).some((m) => m.selected && m.canEditAllocation && m.allocatedQty > 0) && (
+                {reducingIssued && (
                   <input
                     value={editReason}
                     onChange={(e) => setEditReason(e.target.value)}
-                    placeholder="Reason for changing an existing allocation (required when editing >0 allocation)..."
-                    className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-xs"
+                    placeholder="Admin reason required to reduce an already-issued quantity..."
+                    className="w-full rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs"
                   />
                 )}
 
                 <button
                   type="button"
-                  disabled={savingAlloc}
-                  onClick={() => void saveMealAllocations()}
-                  className="w-full rounded-xl bg-[#6b1426] text-white py-3 text-sm font-bold hover:bg-[#5e1020] disabled:opacity-60"
+                  disabled={savingUnified}
+                  onClick={() => void confirmUnifiedCheckInAndMeals()}
+                  className="w-full rounded-xl bg-emerald-700 text-white py-3.5 text-sm font-bold hover:bg-emerald-800 disabled:opacity-60 shadow"
                 >
-                  {savingAlloc ? 'Saving Allocations...' : 'Confirm Meal Pass Allocations (Audit Logged)'}
+                  {savingUnified
+                    ? 'Saving Check-in & Issuing Passes...'
+                    : resolved.checkedIn
+                      ? `Update & Issue Meal Passes (Total: ${totalDraftPasses})`
+                      : `Confirm Check-in & Issue Meal Passes (Total: ${totalDraftPasses})`}
                 </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
 
-      {tab === 'issue' && (
-        <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-[#eadbc1] p-5 space-y-3 shadow-sm">
-            <label className="block text-xs font-bold text-[#3d0b16]">
-              1. Select Assigned Meal Distribution Counter *
-            </label>
-            <select
-              value={selectedCounterId}
-              onChange={(e) => { setSelectedCounterId(e.target.value); setIssueResolved(null); setIssueMobileMatches([]); setIssueMobileSearched(false); }}
-              className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2.5 text-sm bg-white"
-            >
-              <option value="">-- Choose Meal Counter --</option>
-              {counters.map((c) => (
-                <option key={c.id} value={c.id} disabled={!c.assignedToMe || c.status !== 'active'}>
-                  {c.name} ({c.code}){!c.assignedToMe ? ' — Not Assigned' : c.status !== 'active' ? ' — Inactive' : ''}
-                </option>
-              ))}
-            </select>
-            {counters.filter((c) => c.assignedToMe && c.status === 'active').length === 0 && (
-              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2.5">
-                No active meal counter is assigned to your account. Ask an Admin to assign you in Meal Counters.
-              </p>
-            )}
-
-            <div className="flex items-center justify-between pt-2 border-t border-[#f0e5d2]">
-              <span className="text-xs font-bold text-[#3d0b16]">2. Scan QR, Enter Registration ID, or Mobile Number</span>
-              <button
-                type="button"
-                disabled={!selectedCounterId}
-                onClick={() => setIssueScanActive((s) => !s)}
-                className="text-xs font-semibold text-[#6b1426] underline disabled:opacity-40"
-              >
-                {issueScanActive ? 'Pause Camera' : 'Open Camera'}
-              </button>
-            </div>
-            {issueScanActive && selectedCounterId && (
-              <WebQrScanner active={issueScanActive} onDecoded={(txt) => { setIssueMobileMatches([]); setIssueMobileSearched(false); void resolvePass({ qrToken: txt }, 'qr', 'issue'); }} />
-            )}
-
-            <form
-              onSubmit={(e) => void lookupForIssue(e)}
-              className="flex gap-2"
-            >
-              <input
-                value={issueManualId}
-                onChange={(e) => setIssueManualId(e.target.value)}
-                placeholder="AM26-000001 or Mobile (9876543210)"
-                disabled={!selectedCounterId}
-                className="flex-1 rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm"
-              />
-              <button type="submit" disabled={!selectedCounterId} className="rounded-xl bg-[#6b1426] text-white px-4 py-2 text-sm font-bold disabled:opacity-40">
-                Fetch
-              </button>
-            </form>
-
-            {issueMobileSearched && issueMobileMatches.length > 0 && !issueResolved && (
-              <div className="space-y-2 pt-2 border-t border-[#f2e8da]">
-                {issueMobileMatches.length > 1 && (
-                  <div className="rounded-lg bg-[#fff8e6] border border-[#dfb85d] px-3 py-2 text-xs text-[#4a2b0d] flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 shrink-0" />
-                    <span>{issueMobileMatches.length} people share this mobile number — verify the name and select the right person.</span>
+                {resolved.checkedIn && (
+                  <div className="text-center text-[11px] text-[#6a5256]">
+                    Need to reverse check-in? Admins can manage it in{' '}
+                    <Link href="/admin/attendance" className="text-[#6b1426] underline">Attendance</Link> or review all passes in{' '}
+                    <Link href="/admin/meals" className="text-[#6b1426] underline">Meal Passes</Link>.
                   </div>
                 )}
-                {issueMobileMatches.map((m) => (
-                  <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#eadbc1] bg-[#fffaf0] px-3.5 py-2.5">
-                    <div>
-                      <div className="text-sm font-bold text-[#3d0b16]">{m.full_name}</div>
-                      <div className="text-[11px] text-[#6a5256]">
-                        <span className="font-mono font-bold text-[#6b1426]">{m.registration_id}</span>
-                        {' • '}{m.schools?.name_en ?? '—'}
-                        {' • '}Batch {m.last_study_year ?? '—'}
-                        {(m.village || m.current_city) ? ` • ${m.village ?? m.current_city}` : ''}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => { setIssueMobileMatches([]); setIssueMobileSearched(false); void resolvePass({ registrationId: m.registration_id }, 'manual', 'issue'); }}
-                      className="rounded-lg bg-[#6b1426] text-white px-3.5 py-1.5 text-xs font-bold hover:bg-[#5e1020]"
-                    >
-                      Select
-                    </button>
-                  </div>
-                ))}
               </div>
-            )}
-          </div>
-
-          {issueResolved && activeCounter && (
-            <div className="bg-white rounded-2xl border-2 border-[#6b1426] p-5 shadow-md space-y-4">
-              <div className="flex justify-between items-start gap-2">
-                <div>
-                  <span className="font-mono text-xs font-bold text-[#6b1426] bg-[#f6ebd1] px-2.5 py-1 rounded">{issueResolved.registrationId}</span>
-                  <div className="text-xl font-bold text-[#3d0b16] mt-1">{issueResolved.fullName}</div>
-                  <div className="text-xs text-[#6a5256]">{activeCounter.name}</div>
-                </div>
-              </div>
-
-              {activeCounterMeal ? (
-                <>
-                  <div className="grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-xl bg-[#faf4ea] border border-[#eadbc1] p-3">
-                      <div className="text-[11px] text-[#6a5256]">Allocated</div>
-                      <div className="text-2xl font-bold text-[#3d0b16]">{activeCounterMeal.allocatedQty}</div>
-                    </div>
-                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3">
-                      <div className="text-[11px] text-emerald-700">Already Issued</div>
-                      <div className="text-2xl font-bold text-emerald-900">{activeCounterMeal.issuedQty}</div>
-                    </div>
-                    <div className="rounded-xl bg-[#fff8e6] border border-[#dfb85d] p-3">
-                      <div className="text-[11px] text-[#6b1426]">Remaining</div>
-                      <div className="text-2xl font-bold text-[#6b1426]">{activeCounterMeal.remainingQty}</div>
-                    </div>
-                  </div>
-
-                  {activeCounterMeal.allocatedQty <= 0 ? (
-                    <div className="rounded-xl bg-amber-50 border border-amber-300 p-3 text-xs text-amber-900 font-semibold">
-                      No passes have been allocated for this meal yet. Allocate first in the &ldquo;QR / Allocate&rdquo; tab.
-                    </div>
-                  ) : activeCounterMeal.remainingQty <= 0 ? (
-                    <div className="rounded-xl bg-emerald-50 border border-emerald-300 p-3 text-xs text-emerald-900 font-semibold">
-                      All {activeCounterMeal.allocatedQty} allocated passes have already been issued.
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <label className="text-xs font-bold">
-                          Issue Now (max {activeCounterMeal.remainingQty})
-                          <input
-                            type="number"
-                            min={1}
-                            max={activeCounterMeal.remainingQty}
-                            value={issueQtyInput}
-                            onChange={(e) => setIssueQtyInput(e.target.value)}
-                            className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-base font-bold"
-                          />
-                        </label>
-                        <label className="text-xs font-bold sm:col-span-2">
-                          Note (optional)
-                          <input
-                            value={issueNote}
-                            onChange={(e) => setIssueNote(e.target.value)}
-                            placeholder="e.g. Partial handover to family member"
-                            className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm"
-                          />
-                        </label>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={issuing}
-                        onClick={() => void issuePasses()}
-                        className="w-full rounded-xl bg-emerald-700 text-white py-3 text-sm font-bold hover:bg-emerald-800 disabled:opacity-60"
-                      >
-                        {issuing ? 'Recording Issuance...' : `Issue ${issueQtyInput} Physical Pass(es)`}
-                      </button>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <div className="text-xs text-red-700">Meal type not found for selected counter.</div>
-              )}
             </div>
           )}
-
-          <div className="bg-white rounded-2xl border border-[#eadbc1] p-4 shadow-sm space-y-2">
-            <h3 className="text-xs font-bold text-[#3d0b16] uppercase tracking-wide">Recent Counter Issuance History</h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="text-left text-[#6a5256] border-b border-[#f2e8da]">
-                  <tr><th className="py-1.5">Reg ID</th><th>Attendee</th><th>Counter</th><th>Qty</th><th>Issued By</th><th>Time</th></tr>
-                </thead>
-                <tbody className="divide-y divide-[#f5ece0]">
-                  {history.map((h) => (
-                    <tr key={h.id}>
-                      <td className="py-1.5 font-mono text-[#6b1426] font-bold">{h.event_registrations?.registration_id ?? '—'}</td>
-                      <td>{h.event_registrations?.full_name ?? '—'}</td>
-                      <td>{h.meal_counters?.name ?? '—'}</td>
-                      <td className="font-bold">{h.issued_qty}</td>
-                      <td>{h.profiles?.full_name ?? '—'}</td>
-                      <td className="text-[#6a5256]">{new Date(h.issued_at).toLocaleTimeString()}</td>
-                    </tr>
-                  ))}
-                  {history.length === 0 && (
-                    <tr><td colSpan={6} className="py-4 text-center text-[#6a5256]">No passes issued yet.</td></tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
         </div>
       )}
     </div>

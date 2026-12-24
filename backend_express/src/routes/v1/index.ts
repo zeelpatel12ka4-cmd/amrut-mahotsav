@@ -214,17 +214,19 @@ v1Router.post(
 );
 
 v1Router.get('/registrations/search', requireAuth, requireRole('volunteer', 'admin', 'super_admin'), async (req, res) => {
+  const admin = getSupabaseAdmin();
   const q = String(req.query.q ?? '').trim();
   const schoolId = String(req.query.schoolId ?? '').trim();
   const status = String(req.query.status ?? '').trim();
   const source = String(req.query.source ?? '').trim();
+  const checkedInFilter = String(req.query.checkedIn ?? '').trim().toLowerCase();
   const page = Math.max(1, Number(req.query.page ?? 1));
   const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize ?? 25)));
   const from = (page - 1) * pageSize;
 
-  let query = getSupabaseAdmin()
+  let query = admin
     .from('event_registrations')
-    .select('id, registration_id, full_name, mobile_e164, mobile_verified, school_id, school_other_text, last_study_year, village, current_city, current_address, occupation, source, status, duplicate_review_status, created_at, schools(name_gu, name_en), attendance(event_date, status)', { count: 'exact' })
+    .select('id, registration_id, full_name, mobile_e164, mobile_verified, school_id, school_other_text, last_study_year, village, current_city, current_address, occupation, source, status, duplicate_review_status, created_at, schools(name_gu, name_en), attendance(event_date, status, check_in_time)', { count: 'exact' })
     .order('created_at', { ascending: false })
     .range(from, from + pageSize - 1);
 
@@ -244,7 +246,60 @@ v1Router.get('/registrations/search', requireAuth, requireRole('volunteer', 'adm
 
   const { data, count, error } = await query;
   if (error) throw error;
-  sendSuccess(res, data ?? [], 200, { page, pageSize, total: count ?? 0 });
+
+  const regIds = (data ?? []).map((r) => String(r.id));
+  const mealsByReg = new Map<string, { code: string; eventDate: string; mealSlot: string; nameEn: string; selected: boolean; allocatedQty: number; issuedQty: number }[]>();
+  if (regIds.length > 0) {
+    const [mtRes, selRes, allocRes, issueRes] = await Promise.all([
+      admin.from('meal_types').select('id, code, event_date, meal_slot, name_en, sort_order').eq('is_active', true).order('sort_order', { ascending: true }),
+      admin.from('meal_selections').select('registration_id, meal_type_id, selected').in('registration_id', regIds).eq('selected', true),
+      admin.from('meal_allocations').select('registration_id, meal_type_id, allocated_qty').in('registration_id', regIds),
+      admin.from('meal_issuances').select('registration_id, meal_type_id, issued_qty').in('registration_id', regIds),
+    ]);
+    const mealTypes = (mtRes.data ?? []) as { id: string; code: string; event_date: string; meal_slot: string; name_en: string; sort_order: number }[];
+    const selSet = new Set((selRes.data ?? []).map((s) => `${String(s.registration_id)}|${String(s.meal_type_id)}`));
+    const allocMap = new Map<string, number>();
+    for (const a of allocRes.data ?? []) allocMap.set(`${String(a.registration_id)}|${String(a.meal_type_id)}`, Number(a.allocated_qty ?? 0));
+    const issueMap = new Map<string, number>();
+    for (const i of issueRes.data ?? []) {
+      const k = `${String(i.registration_id)}|${String(i.meal_type_id)}`;
+      issueMap.set(k, (issueMap.get(k) ?? 0) + Number(i.issued_qty ?? 0));
+    }
+    for (const rid of regIds) {
+      mealsByReg.set(rid, mealTypes.map((mt) => {
+        const k = `${rid}|${mt.id}`;
+        return {
+          code: mt.code,
+          eventDate: mt.event_date,
+          mealSlot: mt.meal_slot,
+          nameEn: mt.name_en,
+          selected: selSet.has(k),
+          allocatedQty: allocMap.get(k) ?? 0,
+          issuedQty: issueMap.get(k) ?? 0,
+        };
+      }));
+    }
+  }
+
+  let enriched = (data ?? []).map((r) => {
+    const rid = String(r.id);
+    const activeAtt = ((r.attendance as { event_date: string; status: string; check_in_time?: string }[]) ?? [])
+      .filter((a) => a.status === 'checked_in');
+    const summary = mealsByReg.get(rid) ?? [];
+    return {
+      ...r,
+      checkedIn: activeAtt.length > 0,
+      checkInTime: activeAtt[0]?.check_in_time ?? null,
+      totalMealsAllocated: summary.reduce((s, m) => s + m.allocatedQty, 0),
+      totalMealsIssued: summary.reduce((s, m) => s + m.issuedQty, 0),
+      mealsSummary: summary,
+    };
+  });
+
+  if (checkedInFilter === 'true') enriched = enriched.filter((r) => r.checkedIn);
+  else if (checkedInFilter === 'false') enriched = enriched.filter((r) => !r.checkedIn);
+
+  sendSuccess(res, enriched, 200, { page, pageSize, total: checkedInFilter ? enriched.length : (count ?? 0) });
 });
 
 v1Router.get('/registrations/:id/confirmation', optionalAuth, async (req, res) => {
@@ -347,8 +402,9 @@ v1Router.post('/check-ins/resolve', requireAuth, requireRole('volunteer', 'admin
 
   const activeEventDate = resolveEventDate(env.EVENT_DAY_1, env.EVENT_DAY_2);
   const attList = (reg.attendance as { event_date: string; status: string; check_in_time: string }[]) ?? [];
-  const day1Done = attList.some((a) => a.event_date === env.EVENT_DAY_1 && a.status === 'checked_in');
-  const day2Done = attList.some((a) => a.event_date === env.EVENT_DAY_2 && a.status === 'checked_in');
+  const activeAtt = attList.filter((a) => a.status === 'checked_in');
+  const day1Done = activeAtt.some((a) => a.event_date === env.EVENT_DAY_1);
+  const day2Done = activeAtt.some((a) => a.event_date === env.EVENT_DAY_2);
   const mealState = await loadRegistrationMeals(String(reg.id), req.staff?.id, req.staff?.role).catch(() => null);
 
   sendSuccess(res, {
@@ -363,9 +419,11 @@ v1Router.post('/check-ins/resolve', requireAuth, requireRole('volunteer', 'admin
     occupation: (reg as { occupation?: string | null }).occupation ?? null,
     mobileVerified: reg.mobile_verified,
     activeEventDate,
+    checkedIn: activeAtt.length > 0,
+    checkInTime: activeAtt[0]?.check_in_time ?? null,
     day1CheckedIn: day1Done,
     day2CheckedIn: day2Done,
-    alreadyCheckedInToday: activeEventDate === env.EVENT_DAY_2 ? day2Done : day1Done,
+    alreadyCheckedInToday: activeAtt.length > 0,
     mealConfig: mealState?.mealConfig ?? DEFAULT_MEAL_CONFIG,
     selectedMealCodes: mealState?.selectedMealCodes ?? [],
     meals: mealState?.meals ?? [],
@@ -1071,9 +1129,10 @@ v1Router.post(
       ...(regs ?? []).map((r) => {
         const rid = String(r.id);
         const atts = (r.attendance as { event_date: string; status: string; check_in_time: string }[]) ?? [];
-        const d1 = atts.some((a) => a.event_date === env.EVENT_DAY_1 && a.status === 'checked_in');
-        const d2 = atts.some((a) => a.event_date === env.EVENT_DAY_2 && a.status === 'checked_in');
-        const todayAtt = atts.find((a) => a.event_date === activeEventDate && a.status === 'checked_in');
+        const activeAtt = atts.filter((a) => a.status === 'checked_in');
+        const d1 = activeAtt.some((a) => a.event_date === env.EVENT_DAY_1);
+        const d2 = activeAtt.some((a) => a.event_date === env.EVENT_DAY_2);
+        const todayAtt = activeAtt[0] ?? null;
         const hasMealSelections = hasSelSet.has(rid);
         const editCheck = isMealSelectionEditingAllowed(mealMeta.mealConfig, hasMealSelections, isStaffAdmin);
         return {
@@ -1088,9 +1147,10 @@ v1Router.post(
           village: (r as { village?: string | null }).village ?? (r.current_city as string | null) ?? null,
           missingSchool: !r.school_id && !r.school_other_text,
           missingYear: r.last_study_year === null,
+          checkedIn: activeAtt.length > 0,
           day1CheckedIn: d1,
           day2CheckedIn: d2,
-          alreadyCheckedInToday: Boolean(todayAtt),
+          alreadyCheckedInToday: activeAtt.length > 0,
           checkedInTime: todayAtt?.check_in_time ?? null,
           hasMealSelections,
           selectedMealCodes: selByReg.get(rid) ?? [],

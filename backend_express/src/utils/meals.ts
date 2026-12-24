@@ -275,8 +275,9 @@ export function buildRegistrationMealStatus(input: {
     const remainingQty = Math.max(0, allocatedQty - issuedQty);
     const allocatedBy = alloc?.allocated_by ?? null;
     const isAdmin = input.actorRole === 'admin' || input.actorRole === 'super_admin';
-    const isOwn = Boolean(input.actorId && allocatedBy && input.actorId === allocatedBy);
-    const lockedByOtherVolunteer = !isAdmin && allocatedQty > 0 && Boolean(allocatedBy) && !isOwn;
+    // New unified desk policy: ALL 6 meals are editable by any active volunteer/admin.
+    // Default quantity shown before allocation: 1 if attendee selected it, 0 if not.
+    const defaultQty = allocatedQty > 0 ? allocatedQty : (selected ? 1 : 0);
 
     return {
       mealTypeId: mt.id,
@@ -288,6 +289,7 @@ export function buildRegistrationMealStatus(input: {
       subtitleEn: mt.subtitle_en,
       subtitleGu: mt.subtitle_gu,
       selected,
+      defaultQty,
       allocatedQty,
       issuedQty,
       remainingQty,
@@ -295,9 +297,9 @@ export function buildRegistrationMealStatus(input: {
       allocatedByName: allocatedBy ? (input.profileNames?.get(allocatedBy) ?? null) : null,
       allocatedAt: alloc?.allocated_at ?? null,
       deskCounterId: alloc?.counter_id ?? null,
-      canEditAllocation: selected && !lockedByOtherVolunteer,
-      requiresReasonToEdit: allocatedQty > 0,
-      lockedByOtherVolunteer,
+      canEditAllocation: true,
+      requiresReasonToEdit: isAdmin && issuedQty > 0,
+      lockedByOtherVolunteer: false,
     };
   });
 }

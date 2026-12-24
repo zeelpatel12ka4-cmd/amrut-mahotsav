@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { env } from '../../config/env.js';
 import { getSupabaseAdmin } from '../../config/supabase.js';
 import {
   optionalAuth,
@@ -9,7 +10,16 @@ import {
 } from '../../middleware/index.js';
 import { sendSuccess } from '../../utils/response.js';
 import { Errors } from '../../utils/errors.js';
-import { hashIp, verifyCapabilityToken } from '../../utils/qr-crypto.js';
+import {
+  buildQrVerificationUrl,
+  decryptQrToken,
+  encryptQrToken,
+  generateOpaqueQrToken,
+  hashIp,
+  hashQrToken,
+  signCapabilityToken,
+  verifyCapabilityToken,
+} from '../../utils/qr-crypto.js';
 import {
   CANONICAL_MEAL_TYPES,
   DEFAULT_MEAL_CONFIG,
@@ -24,6 +34,7 @@ import {
 import { buildExportBuffer } from '../../integrations/excel/master-workbook.js';
 import { getRegistrationByIdOrCode } from '../../services/registration.service.js';
 import {
+  CheckInAndMealsSchema,
   MealAllocationsSchema,
   MealCounterAssignmentsSchema,
   MealCounterSchema,
@@ -213,6 +224,102 @@ mealsRouter.post(
       updated: data.updated,
       ...refreshed,
     });
+  },
+);
+
+// 3b. Unified Single Check-in + All-6-Meal Allocation + Auto-Issue (NO meal counter required!)
+mealsRouter.post(
+  '/check-ins/complete-with-meals',
+  requireAuth,
+  requireRole('volunteer', 'admin', 'super_admin'),
+  rateLimit('checkin_unified', 180, 60),
+  validateBody(CheckInAndMealsSchema),
+  async (req, res) => {
+    const admin = getSupabaseAdmin();
+    const { registrationUuid, kind, id, allocations, method, reason } = req.body as {
+      registrationUuid?: string;
+      kind: 'registered' | 'preregistered';
+      id?: string;
+      allocations: { mealCode: string; quantity: number }[];
+      method: 'qr_web' | 'qr_flutter' | 'manual_web' | 'manual_flutter' | 'volunteer_mobile_checkin';
+      reason?: string | null;
+    };
+
+    let targetRegUuid = registrationUuid ?? id ?? '';
+    let promoted = false;
+    let qrPayloadUrl = '';
+
+    // Promote pre-registered Excel alumnus cleanly BEFORE allocating & checking in (never duplicates!)
+    if (kind === 'preregistered' && id) {
+      const { data: cfgRow } = await admin.from('system_settings').select('value').eq('key', 'event_config').maybeSingle();
+      const cfg = (cfgRow?.value as Record<string, unknown> | undefined) ?? {};
+      const prefix = String(cfg.registrationPrefix ?? env.REGISTRATION_ID_PREFIX);
+      const opaqueToken = generateOpaqueQrToken();
+      const selectedCodes = allocations.filter((a) => a.quantity > 0).map((a) => a.mealCode);
+      const { data: promRes, error: promErr } = await admin.rpc('promote_alumni_with_meals', {
+        p_alumni_id: id,
+        p_meal_codes: selectedCodes,
+        p_token_hash: hashQrToken(opaqueToken),
+        p_token_encrypted: encryptQrToken(opaqueToken),
+        p_prefix: prefix,
+        p_actor_id: req.staff!.id,
+        p_actor_role: req.staff!.role,
+        p_source: 'volunteer_desk_checkin',
+        p_override_school_id: null,
+        p_override_year: null,
+        p_request_id: req.requestId,
+        p_ip_hash: hashIp(req.ip),
+      });
+      if (promErr) throw mapMealRpcError(promErr);
+      if (promRes?.outcome === 'not_found') throw Errors.notFound('Pre-registered record not found');
+      targetRegUuid = String(promRes.id);
+      promoted = Boolean(promRes.promoted);
+      if (promoted) qrPayloadUrl = buildQrVerificationUrl(opaqueToken);
+    }
+
+    const { data, error } = await admin.rpc('complete_checkin_and_issue_meals', {
+      p_registration_uuid: targetRegUuid,
+      p_allocations: allocations,
+      p_event_date: env.EVENT_DAY_1,
+      p_counter_id: req.staff!.assignedCounterId ?? null,
+      p_actor_id: req.staff!.id,
+      p_actor_role: req.staff!.role,
+      p_scan_method: method,
+      p_reason: reason ?? null,
+      p_request_id: req.requestId,
+      p_ip_hash: hashIp(req.ip),
+    });
+    if (error) throw mapMealRpcError(error);
+    if (data?.outcome === 'not_found') throw Errors.notFound('Registration not found');
+    if (data?.outcome === 'deactivated') throw Errors.forbidden('Registration is deactivated');
+
+    const [reg, mealState] = await Promise.all([
+      getRegistrationByIdOrCode(targetRegUuid),
+      loadRegistrationMeals(targetRegUuid, req.staff!.id, req.staff!.role),
+    ]);
+    if (!qrPayloadUrl) {
+      const activeQr = ((reg.qr_tokens as { status: string; token_encrypted: string | null }[]) ?? [])
+        .find((q) => q.status === 'active');
+      if (activeQr?.token_encrypted) qrPayloadUrl = buildQrVerificationUrl(decryptQrToken(activeQr.token_encrypted));
+    }
+    const atts = ((reg.attendance as { event_date: string; status: string; check_in_time: string }[]) ?? [])
+      .filter((a) => a.status === 'checked_in');
+    const firstAtt = atts[0] ?? null;
+
+    sendSuccess(res, {
+      registrationUuid: String(reg.id),
+      registrationId: String(reg.registration_id),
+      fullName: String(reg.full_name),
+      promoted,
+      checkedIn: Boolean(firstAtt),
+      checkedInNow: Boolean(data?.checked_in_now),
+      checkInTime: firstAtt?.check_in_time ?? data?.check_in_time ?? null,
+      qrPayloadUrl,
+      capabilityToken: signCapabilityToken(String(reg.id)),
+      maxQtyPerMeal: data?.max_qty_per_meal ?? mealState.mealConfig.maxQtyPerMeal,
+      totalMealsIssued: mealState.meals.reduce((s, m) => s + m.issuedQty, 0),
+      ...mealState,
+    }, data?.checked_in_now ? 201 : 200);
   },
 );
 
@@ -424,22 +531,6 @@ mealsRouter.get(
     const mealCounterId = String(req.query.mealCounterId ?? '').trim();
     const limit = Math.min(200, Math.max(1, Number(req.query.limit ?? 50)));
 
-    let allowedCounterIds: string[] | null = null;
-    if (req.staff!.role === 'volunteer') {
-      const { data: myAssigns } = await admin
-        .from('meal_counter_assignments')
-        .select('meal_counter_id')
-        .eq('profile_id', req.staff!.id);
-      allowedCounterIds = (myAssigns ?? []).map((a) => String(a.meal_counter_id));
-      if (allowedCounterIds.length === 0) {
-        sendSuccess(res, []);
-        return;
-      }
-      if (mealCounterId && !allowedCounterIds.includes(mealCounterId)) {
-        throw Errors.forbidden('You are not assigned to this meal counter.');
-      }
-    }
-
     let q = admin
       .from('meal_issuances')
       .select('id, issued_qty, note, issued_at, meal_counter_id, registration_id, meal_type_id, event_registrations(registration_id, full_name), meal_types(code, name_en, name_gu, event_date), meal_counters(code, name), profiles(full_name)')
@@ -447,7 +538,6 @@ mealsRouter.get(
       .limit(limit);
 
     if (mealCounterId) q = q.eq('meal_counter_id', mealCounterId);
-    else if (allowedCounterIds) q = q.in('meal_counter_id', allowedCounterIds);
 
     const { data, error } = await q;
     if (error) throw error;
@@ -491,7 +581,7 @@ async function loadAdminMealDataset(filters: {
   }
 
   let allocs = (allocRes.data ?? []) as { id: string; registration_id: string; meal_type_id: string; allocated_qty: number; allocated_by: string | null; counter_id: string | null; allocated_at: string }[];
-  let issues = (issueRes.data ?? []) as { id: string; registration_id: string; meal_type_id: string; meal_counter_id: string; issued_qty: number; issued_by: string | null; note: string | null; issued_at: string }[];
+  let issues = (issueRes.data ?? []) as { id: string; registration_id: string; meal_type_id: string; meal_counter_id: string | null; issued_qty: number; issued_by: string | null; note: string | null; issued_at: string }[];
 
   if (filters.counterId) {
     issues = issues.filter((i) => i.meal_counter_id === filters.counterId);
@@ -808,12 +898,12 @@ mealsRouter.post(
       rows = ds.issues.map((i) => {
         const reg = ds.regById.get(i.registration_id);
         const mt = ds.mtById.get(i.meal_type_id);
-        const c = ds.counterById.get(i.meal_counter_id);
+        const c = i.meal_counter_id ? ds.counterById.get(i.meal_counter_id) : null;
         const p = i.issued_by ? ds.profById.get(i.issued_by) : null;
         return {
           registration_id: reg?.registration_id ?? '',
           full_name: reg?.full_name ?? '',
-          counter: c?.name ?? '',
+          counter: c?.name ?? 'Check-in Desk',
           event_date: mt?.event_date ?? '',
           meal_name: mt?.name_en ?? '',
           issued_qty: i.issued_qty,
