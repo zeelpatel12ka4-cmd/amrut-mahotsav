@@ -223,25 +223,42 @@ mealsRouter.get(
   requireRole('volunteer', 'admin', 'super_admin'),
   async (req, res) => {
     const admin = getSupabaseAdmin();
-    const [{ data: counters, error }, { data: assigns }] = await Promise.all([
+    const [{ data: counters, error }, { data: assigns, error: assignsError }, { data: profs, error: profsError }] = await Promise.all([
       admin
         .from('meal_counters')
         .select('id, code, name, location, status, meal_type_id, meal_types(id, code, event_date, meal_slot, name_en, name_gu, subtitle_en, subtitle_gu, sort_order)')
         .order('code', { ascending: true }),
       admin
         .from('meal_counter_assignments')
-        .select('meal_counter_id, profile_id, profiles(id, full_name, email, role, status)'),
+        .select('meal_counter_id, profile_id'),
+      admin
+        .from('profiles')
+        .select('id, full_name, email, role, status'),
     ]);
     if (error) throw error;
+    if (assignsError) throw assignsError;
+    if (profsError) throw profsError;
+
+    const profById = new Map<string, { id: string; full_name: string; email: string; role: string; status: string }>();
+    for (const p of profs ?? []) {
+      profById.set(String(p.id), {
+        id: String(p.id),
+        full_name: String(p.full_name ?? ''),
+        email: String(p.email ?? ''),
+        role: String(p.role ?? ''),
+        status: String(p.status ?? ''),
+      });
+    }
 
     const assignByCounter = new Map<string, { profileId: string; fullName: string; email: string; role: string }[]>();
     const assignedToMeSet = new Set<string>();
     for (const a of assigns ?? []) {
-      const p = a.profiles as { id?: string; full_name?: string; email?: string; role?: string; status?: string } | null;
       const cid = String(a.meal_counter_id);
-      if (String(a.profile_id) === req.staff!.id) assignedToMeSet.add(cid);
+      const pid = String(a.profile_id);
+      if (pid === req.staff!.id) assignedToMeSet.add(cid);
+      const p = profById.get(pid);
       const list = assignByCounter.get(cid) ?? [];
-      if (p?.id) list.push({ profileId: String(p.id), fullName: String(p.full_name ?? ''), email: String(p.email ?? ''), role: String(p.role ?? '') });
+      if (p?.id) list.push({ profileId: p.id, fullName: p.full_name, email: p.email, role: p.role });
       assignByCounter.set(cid, list);
     }
 
@@ -335,7 +352,8 @@ mealsRouter.put(
     const { data: counter } = await admin.from('meal_counters').select('id, name').eq('id', counterId).maybeSingle();
     if (!counter) throw Errors.notFound('Meal counter not found');
 
-    await admin.from('meal_counter_assignments').delete().eq('meal_counter_id', counterId);
+    const { error: delErr } = await admin.from('meal_counter_assignments').delete().eq('meal_counter_id', counterId);
+    if (delErr) throw delErr;
     if (uniqueIds.length > 0) {
       const { error: insErr } = await admin.from('meal_counter_assignments').insert(
         uniqueIds.map((pid) => ({
