@@ -44,7 +44,7 @@ const navItems: NavItem[] = [
   { href: '/admin/students', label: 'Students', icon: Users, roles: ['admin', 'super_admin'] },
   { href: '/admin/alumni', label: 'Alumni (Pre-reg)', icon: Users, roles: ['admin', 'super_admin'] },
   { href: '/admin/duplicates', label: 'Duplicates', icon: GitCompareArrows, roles: ['admin', 'super_admin'] },
-  { href: '/admin/check-in', label: 'Check-in / Allocate / Issue', icon: QrCode, roles: ['volunteer', 'admin', 'super_admin'] },
+  { href: '/admin/check-in', label: 'Check-in / Register / Meals', icon: QrCode, roles: ['volunteer', 'admin', 'super_admin'] },
   { href: '/admin/meals', label: 'Meal Passes', icon: Utensils, roles: ['admin', 'super_admin'] },
   { href: '/admin/meal-counters', label: 'Meal Counters', icon: Store, roles: ['admin', 'super_admin'] },
   { href: '/admin/attendance', label: 'Attendance & Offline', icon: CalendarCheck, roles: ['admin', 'super_admin'] },

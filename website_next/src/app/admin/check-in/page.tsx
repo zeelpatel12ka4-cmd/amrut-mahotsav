@@ -13,9 +13,24 @@ import {
   Utensils,
   Store,
   Lock,
+  UserPlus,
+  Download,
 } from 'lucide-react';
-import { apiRequest, ApiError, type MealConfig, type MealCounter, type MealStatusRow } from '@/lib/api';
+import {
+  API_BASE,
+  FALLBACK_MEAL_TYPES,
+  apiRequest,
+  ApiError,
+  type MealConfig,
+  type MealCopy,
+  type MealCounter,
+  type MealStatusRow,
+  type MealType,
+  type PublicConfig,
+  type PublicSchool,
+} from '@/lib/api';
 import { WebQrScanner } from '@/components/WebQrScanner';
+import { MealSelectionGrid } from '@/components/MealSelectionGrid';
 
 interface ResolvedPass {
   registrationUuid: string;
@@ -60,11 +75,28 @@ interface IssuanceHistoryRow {
 /**
  * Unified Volunteer & Staff Counter Console:
  *   Tab 1: Quick Mobile Check-in (attendance approval for Excel pre-registered + registered)
- *   Tab 2: QR Scan -> Attendance + Volunteer Meal Quantity Allocation (desk-optional, selected meals ONLY)
- *   Tab 3: Counter Pass Issuance (assigned meal counter REQUIRED, atomic partial/full issuance)
+ *   Tab 2: Register Student (assisted walk-up registration -> auto-opens Check-in & Pass Allocation!)
+ *   Tab 3: QR Scan -> Attendance + Volunteer Meal Quantity Allocation (desk-optional, selected meals ONLY)
+ *   Tab 4: Counter Pass Issuance (assigned meal counter REQUIRED, atomic partial/full issuance)
  */
 export default function AdminCheckInBackupPage() {
-  const [tab, setTab] = useState<'mobile' | 'qr' | 'issue'>('qr');
+  const [tab, setTab] = useState<'mobile' | 'register' | 'qr' | 'issue'>('qr');
+
+  // Assisted walk-up registration state (for volunteers)
+  const [schools, setSchools] = useState<PublicSchool[]>([]);
+  const [mealTypes, setMealTypes] = useState<MealType[]>(FALLBACK_MEAL_TYPES);
+  const [mealCopy, setMealCopy] = useState<MealCopy | undefined>(undefined);
+  const [regFirstName, setRegFirstName] = useState('');
+  const [regMobile, setRegMobile] = useState('');
+  const [regSchoolId, setRegSchoolId] = useState('');
+  const [regSchoolOther, setRegSchoolOther] = useState('');
+  const [regYear, setRegYear] = useState('');
+  const [regVillage, setRegVillage] = useState('');
+  const [regMeals, setRegMeals] = useState<string[]>([]);
+  const [regSubmitting, setRegSubmitting] = useState(false);
+  const [regIdemKey, setRegIdemKey] = useState(() => `volweb-${crypto.randomUUID()}`);
+  const [regDupConflict, setRegDupConflict] = useState<{ existingRegistrationId?: string; message: string } | null>(null);
+  const [lastRegisteredPdf, setLastRegisteredPdf] = useState<{ regId: string; href: string } | null>(null);
 
   // QR scanner + allocation state
   const [scanActive, setScanActive] = useState(false);
@@ -102,6 +134,13 @@ export default function AdminCheckInBackupPage() {
         setCounters(list);
         const firstAssigned = list.find((c) => c.assignedToMe && c.status === 'active');
         if (firstAssigned) setSelectedCounterId(firstAssigned.id);
+      })
+      .catch(() => undefined);
+    apiRequest<PublicConfig>('/config/public')
+      .then((c) => {
+        setSchools(c.schools ?? []);
+        if (c.mealTypes?.length) setMealTypes(c.mealTypes);
+        if (c.mealCopy) setMealCopy(c.mealCopy);
       })
       .catch(() => undefined);
   }, []);
@@ -319,6 +358,91 @@ export default function AdminCheckInBackupPage() {
     }
   };
 
+  const submitVolunteerRegistration = async (confirmDistinct = false) => {
+    setFeedback(null);
+    setRegDupConflict(null);
+    const nameTrim = regFirstName.trim();
+    const villageTrim = regVillage.trim();
+    if (!nameTrim) {
+      setFeedback({ kind: 'error', text: 'First name is required.' });
+      return;
+    }
+    if (villageTrim.length < 2) {
+      setFeedback({ kind: 'error', text: 'Village is required.' });
+      return;
+    }
+    const yearTrim = regYear.trim();
+    const parsedYear = yearTrim ? Number(yearTrim) : null;
+    if (parsedYear !== null && (!Number.isInteger(parsedYear) || parsedYear < 1930 || parsedYear > 2026)) {
+      setFeedback({ kind: 'error', text: 'Passing year must be between 1930 and 2026 (or leave blank).' });
+      return;
+    }
+
+    setRegSubmitting(true);
+    try {
+      const isOther = regSchoolId === 'OTHER' || !regSchoolId;
+      const res = await apiRequest<{
+        id: string;
+        registrationId: string;
+        capabilityToken: string;
+      }>('/registrations', {
+        method: 'POST',
+        idempotencyKey: confirmDistinct ? `${regIdemKey}-distinct` : regIdemKey,
+        body: JSON.stringify({
+          fullName: nameTrim,
+          mobile: regMobile.trim(),
+          schoolId: isOther ? null : regSchoolId,
+          schoolOtherText: isOther ? regSchoolOther.trim() : null,
+          lastStudyYear: parsedYear,
+          village: villageTrim,
+          selectedMealCodes: regMeals,
+          channel: 'web',
+          confirmDistinctFromDuplicate: confirmDistinct,
+        }),
+      });
+
+      const pdfHref = `${API_BASE}/registrations/${encodeURIComponent(res.id)}/id-card.pdf?token=${encodeURIComponent(res.capabilityToken)}`;
+      setLastRegisteredPdf({ regId: res.registrationId, href: pdfHref });
+
+      // Reset form & prepare fresh idempotency key for the next walk-up student
+      setRegFirstName('');
+      setRegMobile('');
+      setRegSchoolId('');
+      setRegSchoolOther('');
+      setRegYear('');
+      setRegVillage('');
+      setRegMeals([]);
+      setRegIdemKey(`volweb-${crypto.randomUUID()}`);
+
+      // Immediately load the newly registered attendee into the Check-in & Meal Allocation card!
+      const data = await apiRequest<ResolvedPass>('/check-ins/resolve', {
+        method: 'POST',
+        body: JSON.stringify({ registrationId: res.registrationId }),
+      });
+      setResolved(data);
+      setResolvedSource('manual');
+      setSelectedDate(data.activeEventDate);
+      hydrateQtyDraft(data);
+      setTab('qr');
+      setFeedback({
+        kind: 'success',
+        text: `Registered ${data.fullName} → ${data.registrationId}! Confirm Check-in and enter Meal Pass quantities below, then send attendee to the Meal Counter.`,
+      });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'POSSIBLE_DUPLICATE_FOUND') {
+        const d = (e.details ?? {}) as { existingRegistrationId?: string };
+        setRegDupConflict({
+          existingRegistrationId: d.existingRegistrationId,
+          message: e.message,
+        });
+      } else {
+        setFeedback({ kind: 'error', text: e instanceof ApiError ? `${e.messageGu ?? ''} ${e.message}` : 'Registration failed.' });
+      }
+    } finally {
+      setRegSubmitting(false);
+    }
+  };
+
   const activeCounter = counters.find((c) => c.id === selectedCounterId) ?? null;
   const activeCounterMeal = issueResolved?.meals?.find((m) => m.mealTypeId === activeCounter?.meal_type_id) ?? null;
 
@@ -329,7 +453,7 @@ export default function AdminCheckInBackupPage() {
         <p className="text-xs text-[#6a5256]">Attendance, quantity allocation (desk-optional), and physical counter issuance are separate audited operations.</p>
       </div>
 
-      <div className="grid grid-cols-3 gap-2 bg-[#f0e5d2] p-1 rounded-xl">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#f0e5d2] p-1 rounded-xl">
         <button
           type="button"
           onClick={() => setTab('mobile')}
@@ -338,6 +462,15 @@ export default function AdminCheckInBackupPage() {
           }`}
         >
           <Phone className="w-4 h-4" /> Quick Mobile
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('register')}
+          className={`flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs sm:text-sm font-bold transition ${
+            tab === 'register' ? 'bg-white text-[#6b1426] shadow-sm' : 'text-[#6a5256]'
+          }`}
+        >
+          <UserPlus className="w-4 h-4" /> Register Student
         </button>
         <button
           type="button"
@@ -431,6 +564,134 @@ export default function AdminCheckInBackupPage() {
         </div>
       )}
 
+      {tab === 'register' && (
+        <form
+          onSubmit={(e) => { e.preventDefault(); void submitVolunteerRegistration(false); }}
+          className="bg-white rounded-2xl border border-[#eadbc1] p-5 sm:p-6 shadow-sm space-y-4"
+        >
+          <div className="border-b border-[#f0e5d2] pb-2.5">
+            <h2 className="font-bold text-base text-[#3d0b16] flex items-center gap-2">
+              <UserPlus className="w-4 h-4 text-[#6b1426]" /> Assisted Student Registration (Volunteer Desk)
+            </h2>
+            <p className="text-xs text-[#6a5256] mt-0.5">
+              Register a walk-up attendee who cannot self-register. After saving, this jumps straight to Check-in &amp; Meal Pass Allocation so they can go directly to the Meal Counter.
+            </p>
+          </div>
+
+          {regDupConflict && (
+            <div className="rounded-xl bg-amber-50 border border-amber-300 p-4 space-y-2.5 text-amber-950">
+              <div className="flex items-start gap-2 text-xs">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                <div>
+                  <p className="font-bold">Possible duplicate found</p>
+                  <p className="mt-0.5">{regDupConflict.message}</p>
+                  {regDupConflict.existingRegistrationId && (
+                    <p className="font-mono mt-0.5">Ref: {regDupConflict.existingRegistrationId}</p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={regSubmitting}
+                onClick={() => void submitVolunteerRegistration(true)}
+                className="w-full rounded-lg bg-amber-700 text-white py-2 text-xs font-bold hover:bg-amber-800"
+              >
+                Yes, different person (shared family mobile) — Register
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <label className="block sm:col-span-2">
+              <span className="text-xs font-bold text-[#3d0b16]">First Name / પ્રથમ નામ <span className="text-red-700">*</span></span>
+              <input
+                required
+                value={regFirstName}
+                onChange={(e) => setRegFirstName(e.target.value)}
+                placeholder="e.g. Ramesh / રમેશ"
+                className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3 py-2.5 text-sm"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-bold text-[#3d0b16]">Mobile Number / મોબાઇલ <span className="text-red-700">*</span></span>
+              <input
+                required
+                type="tel"
+                value={regMobile}
+                onChange={(e) => setRegMobile(e.target.value)}
+                placeholder="+91 98765 43210"
+                className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3 py-2.5 text-sm"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-bold text-[#3d0b16]">Village / ગામ <span className="text-red-700">*</span></span>
+              <input
+                required
+                value={regVillage}
+                onChange={(e) => setRegVillage(e.target.value)}
+                placeholder="e.g. Jotana / જોટાણા"
+                className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3 py-2.5 text-sm"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-bold text-[#3d0b16]">School / શાળા <span className="text-red-700">*</span></span>
+              <select
+                required
+                value={regSchoolId}
+                onChange={(e) => setRegSchoolId(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3 py-2.5 text-sm bg-white"
+              >
+                <option value="">-- Select School --</option>
+                {schools.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name_en} ({s.name_gu})</option>
+                ))}
+                <option value="OTHER">Other / અન્ય</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-xs font-bold text-[#3d0b16]">Passing Year (Optional)</span>
+              <input
+                type="number"
+                min={1930}
+                max={2026}
+                value={regYear}
+                onChange={(e) => setRegYear(e.target.value)}
+                placeholder="e.g. 2005"
+                className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3 py-2.5 text-sm"
+              />
+            </label>
+            {regSchoolId === 'OTHER' && (
+              <label className="block sm:col-span-2">
+                <span className="text-xs font-bold text-[#3d0b16]">Other School Name <span className="text-red-700">*</span></span>
+                <input
+                  required
+                  value={regSchoolOther}
+                  onChange={(e) => setRegSchoolOther(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3 py-2.5 text-sm"
+                />
+              </label>
+            )}
+          </div>
+
+          <MealSelectionGrid
+            locale="en"
+            mealTypes={mealTypes}
+            mealCopy={mealCopy}
+            selectedCodes={regMeals}
+            onChange={setRegMeals}
+          />
+
+          <button
+            type="submit"
+            disabled={regSubmitting}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#6b1426] text-white py-3.5 text-sm font-bold hover:bg-[#5e1020] disabled:opacity-60"
+          >
+            <UserPlus className="w-4 h-4" />
+            {regSubmitting ? 'Registering...' : 'Register & Proceed to Check-in / Pass Verification →'}
+          </button>
+        </form>
+      )}
+
       {tab === 'qr' && (
         <div className="space-y-4">
           <div className="bg-white rounded-2xl border border-[#eadbc1] p-5 space-y-4 shadow-sm">
@@ -464,6 +725,30 @@ export default function AdminCheckInBackupPage() {
 
           {resolved && (
             <div className="space-y-4">
+              {lastRegisteredPdf && lastRegisteredPdf.regId === resolved.registrationId && (
+                <div className="rounded-2xl bg-[#fff8e6] border border-[#dfb85d] p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#4a2b0d]">
+                  <span className="font-semibold">
+                    Walk-up registration complete for <strong>{resolved.registrationId}</strong>! Mark Check-in and set Meal Pass quantities below.
+                  </span>
+                  <div className="flex gap-2">
+                    <a
+                      href={lastRegisteredPdf.href}
+                      target="_blank"
+                      rel="noopener"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#6b1426] text-white px-3 py-1.5 font-bold"
+                    >
+                      <Download className="w-3.5 h-3.5" /> ID Card PDF
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => { setResolved(null); setLastRegisteredPdf(null); setTab('register'); }}
+                      className="rounded-lg border border-[#d6c5a9] bg-white px-3 py-1.5 font-bold text-[#3d0b16]"
+                    >
+                      + Register Next
+                    </button>
+                  </div>
+                </div>
+              )}
               {/* Attendance Card */}
               <div className="bg-white rounded-2xl border-2 border-[#c8962e] p-5 shadow-md space-y-3">
                 <div className="flex flex-wrap justify-between items-center gap-2">

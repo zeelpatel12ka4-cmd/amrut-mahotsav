@@ -26,6 +26,7 @@ class DigitalPassView extends StatelessWidget {
   final String? capabilityToken;
   final bool mobileVerified;
   final bool attendancePending;
+  final bool showVolunteerActions;
   final List<String> selectedMealCodes;
   final List<Map<String, dynamic>> mealTypes;
 
@@ -40,6 +41,7 @@ class DigitalPassView extends StatelessWidget {
     this.capabilityToken,
     this.mobileVerified = false,
     this.attendancePending = false,
+    this.showVolunteerActions = false,
     this.selectedMealCodes = const [],
     this.mealTypes = const [],
   });
@@ -145,6 +147,15 @@ class DigitalPassView extends StatelessWidget {
                   style: const TextStyle(fontSize: 12, color: Colors.brown),
                 ),
                 const SizedBox(height: 18),
+                if (showVolunteerActions) ...[
+                  _VolunteerPassActions(
+                    locale: l,
+                    api: api,
+                    regUuid: regUuid,
+                    registrationId: registrationId,
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 SizedBox(
                   width: double.infinity,
                   height: 50,
@@ -159,6 +170,144 @@ class DigitalPassView extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Inline volunteer actions on DigitalPassView right after assisted registration:
+/// 1) Direct Check-in (`manual_flutter`) 2) Meal Pass Allocation -> attendee walks to Meal Counter!
+class _VolunteerPassActions extends StatefulWidget {
+  final AppLocaleController locale;
+  final ApiClient api;
+  final String regUuid;
+  final String registrationId;
+
+  const _VolunteerPassActions({
+    required this.locale,
+    required this.api,
+    required this.regUuid,
+    required this.registrationId,
+  });
+
+  @override
+  State<_VolunteerPassActions> createState() => _VolunteerPassActionsState();
+}
+
+class _VolunteerPassActionsState extends State<_VolunteerPassActions> {
+  bool _checkingIn = false;
+  bool _checkedIn = false;
+  String? _msg;
+  Color _msgColor = Colors.green;
+
+  Future<void> _directCheckIn() async {
+    if (_checkingIn || _checkedIn) return;
+    setState(() { _checkingIn = true; _msg = null; });
+    try {
+      final resolved = await widget.api.post('/check-ins/resolve', {
+        'registrationId': widget.registrationId,
+      }) as Map;
+      final activeDate = (resolved['activeEventDate'] ?? '2026-12-26').toString();
+      if (resolved['alreadyCheckedInToday'] == true) {
+        if (mounted) {
+          setState(() {
+            _checkedIn = true;
+            _msgColor = Colors.amber.shade800;
+            _msg = widget.locale.tr('આજે પહેલેથી હાજરી નોંધાઈ ગઈ છે ($activeDate)', 'Already checked in ($activeDate)');
+          });
+        }
+        return;
+      }
+      await widget.api.post('/check-ins', {
+        'registrationUuid': widget.regUuid,
+        'eventDate': activeDate,
+        'method': 'manual_flutter',
+      });
+      HapticFeedback.mediumImpact();
+      if (mounted) {
+        setState(() {
+          _checkedIn = true;
+          _msgColor = Colors.green.shade700;
+          _msg = widget.locale.tr('હાજરી મંજૂર થઈ ($activeDate)! હવે ભોજન પાસ ફાળવો.', 'Check-in confirmed ($activeDate)! Allocate meal passes next.');
+        });
+      }
+    } on ApiFailure catch (e) {
+      HapticFeedback.heavyImpact();
+      if (mounted) {
+        setState(() {
+          _msgColor = e.code == 'ALREADY_CHECKED_IN' ? Colors.amber.shade800 : Colors.red.shade700;
+          _msg = widget.locale.isGu ? (e.messageGu ?? e.message) : e.message;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _checkingIn = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = widget.locale;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.green.shade50,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.green.shade300),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l.tr('સ્વયંસેવક ઝડપી ક્રિયાઓ', 'Volunteer Quick Actions'),
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.green.shade900),
+          ),
+          if (_msg != null) ...[
+            const SizedBox(height: 6),
+            Text(_msg!, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _msgColor)),
+          ],
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 46,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: _checkedIn ? Colors.amber.shade800 : Colors.green.shade700,
+              ),
+              onPressed: (_checkingIn || _checkedIn) ? null : _directCheckIn,
+              icon: const Icon(Icons.check_circle_outline),
+              label: Text(
+                _checkingIn
+                    ? '...'
+                    : _checkedIn
+                        ? l.tr('હાજરી નોંધાઈ ગઈ ✓', 'Checked In ✓')
+                        : l.tr('સીધી હાજરી મંજૂર કરો', 'Confirm Check-in Now'),
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 46,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(side: const BorderSide(color: kMaroon)),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => MealAllocationScreen(
+                    locale: l,
+                    api: widget.api,
+                    initialRegistrationId: widget.registrationId,
+                  ),
+                ),
+              ),
+              icon: const Icon(Icons.restaurant_menu, color: kMaroon),
+              label: Text(
+                l.tr('ભોજન પાસ ચકાસો / સંખ્યા ફાળવો', 'Verify & Allocate Meal Passes'),
+                style: const TextStyle(color: kMaroon, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -275,6 +424,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             qrPayloadUrl: data['qrPayloadUrl'].toString(),
             capabilityToken: data['capabilityToken']?.toString(),
             mobileVerified: data['mobileVerified'] == true,
+            showVolunteerActions: widget.isVolunteerMode,
             selectedMealCodes: savedMeals,
             mealTypes: _mealTypes,
           ),
