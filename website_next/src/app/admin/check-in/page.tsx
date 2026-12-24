@@ -120,6 +120,8 @@ export default function AdminCheckInBackupPage() {
   const [selectedCounterId, setSelectedCounterId] = useState('');
   const [issueScanActive, setIssueScanActive] = useState(false);
   const [issueManualId, setIssueManualId] = useState('');
+  const [issueMobileMatches, setIssueMobileMatches] = useState<{ id: string; registration_id: string; full_name: string; mobile_e164: string; village?: string | null; current_city?: string | null; last_study_year?: number | null; status: string; schools?: { name_en?: string; name_gu?: string } | null }[]>([]);
+  const [issueMobileSearched, setIssueMobileSearched] = useState(false);
   const [issueResolved, setIssueResolved] = useState<ResolvedPass | null>(null);
   const [issueQtyInput, setIssueQtyInput] = useState('1');
   const [issueNote, setIssueNote] = useState('');
@@ -441,6 +443,36 @@ export default function AdminCheckInBackupPage() {
     } finally {
       setRegSubmitting(false);
     }
+  };
+
+  const lookupForIssue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = issueManualId.trim();
+    if (!q || !selectedCounterId) return;
+    setFeedback(null);
+    setIssueMobileMatches([]);
+    setIssueMobileSearched(false);
+    setIssueResolved(null);
+
+    const looksLikePhone = !q.toUpperCase().startsWith('AM') && /^\+?[\d\s()-]{6,}$/.test(q);
+    if (looksLikePhone) {
+      try {
+        const list = await apiRequest<{ id: string; registration_id: string; full_name: string; mobile_e164: string; village?: string | null; current_city?: string | null; last_study_year?: number | null; status: string; schools?: { name_en?: string; name_gu?: string } | null }[]>(
+          `/registrations/search?q=${encodeURIComponent(q)}&pageSize=20`,
+        );
+        const active = (list ?? []).filter((r) => r.status !== 'deactivated');
+        setIssueMobileMatches(active);
+        setIssueMobileSearched(true);
+        if (active.length === 0) {
+          setFeedback({ kind: 'warn', text: 'No registered attendee found for this mobile number.' });
+        }
+      } catch (err) {
+        setFeedback({ kind: 'error', text: err instanceof ApiError ? err.message : 'Mobile lookup failed' });
+      }
+      return;
+    }
+
+    await resolvePass({ registrationId: q }, 'manual', 'issue');
   };
 
   const activeCounter = counters.find((c) => c.id === selectedCounterId) ?? null;
@@ -903,7 +935,7 @@ export default function AdminCheckInBackupPage() {
             </label>
             <select
               value={selectedCounterId}
-              onChange={(e) => { setSelectedCounterId(e.target.value); setIssueResolved(null); }}
+              onChange={(e) => { setSelectedCounterId(e.target.value); setIssueResolved(null); setIssueMobileMatches([]); setIssueMobileSearched(false); }}
               className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2.5 text-sm bg-white"
             >
               <option value="">-- Choose Meal Counter --</option>
@@ -920,7 +952,7 @@ export default function AdminCheckInBackupPage() {
             )}
 
             <div className="flex items-center justify-between pt-2 border-t border-[#f0e5d2]">
-              <span className="text-xs font-bold text-[#3d0b16]">2. Scan Attendee QR or Lookup ID</span>
+              <span className="text-xs font-bold text-[#3d0b16]">2. Scan QR, Enter Registration ID, or Mobile Number</span>
               <button
                 type="button"
                 disabled={!selectedCounterId}
@@ -931,17 +963,17 @@ export default function AdminCheckInBackupPage() {
               </button>
             </div>
             {issueScanActive && selectedCounterId && (
-              <WebQrScanner active={issueScanActive} onDecoded={(txt) => void resolvePass({ qrToken: txt }, 'qr', 'issue')} />
+              <WebQrScanner active={issueScanActive} onDecoded={(txt) => { setIssueMobileMatches([]); setIssueMobileSearched(false); void resolvePass({ qrToken: txt }, 'qr', 'issue'); }} />
             )}
 
             <form
-              onSubmit={(e) => { e.preventDefault(); if (issueManualId.trim() && selectedCounterId) void resolvePass({ registrationId: issueManualId.trim() }, 'manual', 'issue'); }}
+              onSubmit={(e) => void lookupForIssue(e)}
               className="flex gap-2"
             >
               <input
                 value={issueManualId}
                 onChange={(e) => setIssueManualId(e.target.value)}
-                placeholder="Registration ID: AM26-000001"
+                placeholder="AM26-000001 or Mobile (9876543210)"
                 disabled={!selectedCounterId}
                 className="flex-1 rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm"
               />
@@ -949,6 +981,37 @@ export default function AdminCheckInBackupPage() {
                 Fetch
               </button>
             </form>
+
+            {issueMobileSearched && issueMobileMatches.length > 0 && !issueResolved && (
+              <div className="space-y-2 pt-2 border-t border-[#f2e8da]">
+                {issueMobileMatches.length > 1 && (
+                  <div className="rounded-lg bg-[#fff8e6] border border-[#dfb85d] px-3 py-2 text-xs text-[#4a2b0d] flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 shrink-0" />
+                    <span>{issueMobileMatches.length} people share this mobile number — verify the name and select the right person.</span>
+                  </div>
+                )}
+                {issueMobileMatches.map((m) => (
+                  <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#eadbc1] bg-[#fffaf0] px-3.5 py-2.5">
+                    <div>
+                      <div className="text-sm font-bold text-[#3d0b16]">{m.full_name}</div>
+                      <div className="text-[11px] text-[#6a5256]">
+                        <span className="font-mono font-bold text-[#6b1426]">{m.registration_id}</span>
+                        {' • '}{m.schools?.name_en ?? '—'}
+                        {' • '}Batch {m.last_study_year ?? '—'}
+                        {(m.village || m.current_city) ? ` • ${m.village ?? m.current_city}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => { setIssueMobileMatches([]); setIssueMobileSearched(false); void resolvePass({ registrationId: m.registration_id }, 'manual', 'issue'); }}
+                      className="rounded-lg bg-[#6b1426] text-white px-3.5 py-1.5 text-xs font-bold hover:bg-[#5e1020]"
+                    >
+                      Select
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {issueResolved && activeCounter && (

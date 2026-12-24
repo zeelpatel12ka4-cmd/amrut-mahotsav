@@ -576,6 +576,7 @@ class _CounterIssuanceScreenState extends State<CounterIssuanceScreen> {
   final _qtyCtrl = TextEditingController(text: '1');
   final _noteCtrl = TextEditingController();
   List<Map<String, dynamic>> _counters = [];
+  List<Map<String, dynamic>> _mobileMatches = [];
   String? _selectedCounterId;
   bool _isOnline = true;
   bool _busy = false;
@@ -600,6 +601,39 @@ class _CounterIssuanceScreenState extends State<CounterIssuanceScreen> {
         });
       }
     } catch (_) {}
+  }
+
+  Future<void> _lookupManualOrMobile() async {
+    final q = _manualCtrl.text.trim();
+    if (_busy || _selectedCounterId == null || q.isEmpty) return;
+    final looksLikePhone = !q.toUpperCase().startsWith('AM') && RegExp(r'^\+?[\d\s()-]{6,}$').hasMatch(q);
+    if (!looksLikePhone) {
+      setState(() => _mobileMatches = []);
+      await _resolve(regId: q);
+      return;
+    }
+
+    setState(() { _busy = true; _msg = null; _mobileMatches = []; _resolved = null; });
+    try {
+      final list = (await widget.api.get('/registrations/search?q=${Uri.encodeQueryComponent(q)}&pageSize=20') as List)
+          .cast<Map<String, dynamic>>()
+          .where((r) => r['status'] != 'deactivated')
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _mobileMatches = list;
+        if (list.isEmpty) {
+          _msgColor = Colors.amber.shade800;
+          _msg = widget.locale.tr('આ મોબાઇલ નંબર માટે કોઈ નોંધાયેલ નામ મળ્યું નથી.', 'No registered attendee found for this mobile number.');
+        }
+      });
+    } on ApiFailure catch (e) {
+      if (mounted) {
+        setState(() { _msgColor = Colors.red.shade700; _msg = widget.locale.isGu ? (e.messageGu ?? e.message) : e.message; });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _resolve({String? qrToken, String? regId}) async {
@@ -694,7 +728,7 @@ class _CounterIssuanceScreenState extends State<CounterIssuanceScreen> {
               items: _counters.where((c) => c['assignedToMe'] == true && c['status'] == 'active').map((c) {
                 return DropdownMenuItem(value: c['id'].toString(), child: Text('${c['name']} (${c['code']})', overflow: TextOverflow.ellipsis));
               }).toList(),
-              onChanged: (v) => setState(() { _selectedCounterId = v; _resolved = null; }),
+              onChanged: (v) => setState(() { _selectedCounterId = v; _resolved = null; _mobileMatches = []; }),
             ),
           ),
           if (_msg != null)
@@ -711,21 +745,73 @@ class _CounterIssuanceScreenState extends State<CounterIssuanceScreen> {
                     ? Column(
                         children: [
                           Expanded(
-                            child: MobileScanner(
-                              onDetect: (c) {
-                                final raw = c.barcodes.firstOrNull?.rawValue;
-                                if (raw != null && raw.isNotEmpty) _resolve(qrToken: raw);
-                              },
-                            ),
+                            child: _mobileMatches.isNotEmpty
+                                ? ListView(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                                    children: [
+                                      if (_mobileMatches.length > 1)
+                                        Container(
+                                          margin: const EdgeInsets.only(bottom: 8),
+                                          padding: const EdgeInsets.all(10),
+                                          decoration: BoxDecoration(color: const Color(0xFFFFF8E6), borderRadius: BorderRadius.circular(10), border: Border.all(color: kGold)),
+                                          child: Text(
+                                            l.tr(
+                                              'આ નંબર પર ${_mobileMatches.length} નામો મળ્યા છે. સાચું નામ પસંદ કરો.',
+                                              '${_mobileMatches.length} people share this mobile number. Select the correct person.',
+                                            ),
+                                            style: const TextStyle(fontSize: 12, color: Color(0xFF4A2B0D)),
+                                          ),
+                                        ),
+                                      ..._mobileMatches.map((m) => Card(
+                                            margin: const EdgeInsets.only(bottom: 8),
+                                            child: ListTile(
+                                              title: Text('${m['full_name']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                              subtitle: Text('${m['registration_id']} • Batch ${m['last_study_year'] ?? '—'}'),
+                                              trailing: FilledButton(
+                                                style: FilledButton.styleFrom(backgroundColor: kMaroon),
+                                                onPressed: () {
+                                                  setState(() => _mobileMatches = []);
+                                                  _resolve(regId: m['registration_id'].toString());
+                                                },
+                                                child: Text(l.tr('પસંદ કરો', 'Select')),
+                                              ),
+                                            ),
+                                          )),
+                                      TextButton(
+                                        onPressed: () => setState(() => _mobileMatches = []),
+                                        child: Text(l.tr('પાછા સ્કેનર પર', 'Back to Scanner')),
+                                      ),
+                                    ],
+                                  )
+                                : MobileScanner(
+                                    onDetect: (c) {
+                                      final raw = c.barcodes.firstOrNull?.rawValue;
+                                      if (raw != null && raw.isNotEmpty) _resolve(qrToken: raw);
+                                    },
+                                  ),
                           ),
                           Container(
                             padding: const EdgeInsets.all(12),
                             color: Colors.white,
                             child: Row(
                               children: [
-                                Expanded(child: TextField(controller: _manualCtrl, decoration: InputDecoration(labelText: 'AM26-000001', isDense: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(10))))),
+                                Expanded(
+                                  child: TextField(
+                                    controller: _manualCtrl,
+                                    decoration: InputDecoration(
+                                      labelText: l.tr('AM26-... અથવા મોબાઇલ નંબર', 'AM26-000001 or Mobile'),
+                                      hintText: '9876543210',
+                                      isDense: true,
+                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                  ),
+                                ),
                                 const SizedBox(width: 8),
-                                FilledButton(style: FilledButton.styleFrom(backgroundColor: kMaroon), onPressed: _isOnline ? () => _resolve(regId: _manualCtrl.text.trim()) : null, child: Text(l.tr('લાવો', 'Fetch'))),
+                                FilledButton(
+                                  style: FilledButton.styleFrom(backgroundColor: kMaroon),
+                                  onPressed: _isOnline ? _lookupManualOrMobile : null,
+                                  child: Text(l.tr('લાવો', 'Fetch')),
+                                ),
                               ],
                             ),
                           ),
