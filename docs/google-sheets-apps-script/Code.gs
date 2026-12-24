@@ -2,17 +2,19 @@
  * =============================================================================
  * Amrut Mahotsav 2026 — Two-Way Google Sheets <-> Supabase Live Sync Bridge
  * =============================================================================
+ * Configured specifically for:
+ *   Spreadsheet: Jotana Alumni Data Collection
+ *   Sheet ID:    1lq0sIbNZgurhotHzhJUKIuchvyUlU-pq_WHKa_0N32M
+ *   Input Tab:   Alumnidata (19 columns)
  *
- * SETUP (takes 2 minutes — NO Google Cloud project needed!):
- * 1. Open your Google Sheet -> Extensions -> Apps Script.
- * 2. Create a NEW script file named `AmrutSync.gs` (do NOT delete your existing
+ * SETUP (2 minutes — NO Google Cloud project needed!):
+ * 1. Open "Jotana Alumni Data Collection" -> Extensions -> Apps Script.
+ * 2. Click "+" -> Script -> name it `AmrutSync` (DO NOT delete your existing
  *    registration Apps Script!) and paste this entire file.
  * 3. Click Project Settings (gear icon) -> Script Properties -> add these 2:
  *      - AMRUT_API_URL            = https://api-production-65cfa6d7.up.railway.app/api/v1
- *      - AMRUT_SHEETS_SYNC_SECRET = <paste the secret I gave you privately>
- * 4. Change SOURCE_SHEET_NAME below if your registration responses tab has a
- *    different name (example: 'Form Responses 1' or 'Sheet1').
- * 5. Reload the Google Sheet -> click menu "Amrut Sync":
+ *      - AMRUT_SHEETS_SYNC_SECRET = <same value you set in Railway api Variables>
+ * 4. Reload the Google Sheet -> click menu "Amrut Sync":
  *      - "Test Connection"
  *      - "Run Full 2-Way Sync"
  *      - "Setup Auto Sync (Every 5 min)"
@@ -23,14 +25,14 @@
  *     pushLastRowToAmrut_();
  *
  * SAFETY:
- *   - NEVER edits or deletes your registration input tab!
+ *   - NEVER edits or deletes your `Alumnidata` tab!
  *   - Writes live Supabase data only to 4 separate output tabs:
  *       "Live Registrations", "Day 1 Attendance", "Day 2 Attendance", "Meal Passes"
  *   - Duplicate-safe: server deduplicates by (mobile + normalized name) and
  *     (batch + row number). Shared family mobiles with different names are BOTH kept!
  */
 
-const SOURCE_SHEET_NAME = 'Form Responses 1'; // <-- Change if your tab name is different
+const SOURCE_SHEET_NAME = 'Alumnidata';
 const BATCH_SIZE = 100;
 
 function onOpen() {
@@ -92,12 +94,17 @@ function testAmrutConnection() {
 }
 
 /**
- * Finds the column index (0-based) matching any of the English/Gujarati header hints.
+ * Exact header lookup first, then substring fallback (English & Gujarati).
  */
-function findCol_(headers, keywords) {
+function findCol_(headers, exactNames, fallbackKeywords) {
   const lower = headers.map(function (h) { return String(h || '').toLowerCase().trim(); });
-  for (let k = 0; k < keywords.length; k++) {
-    const kw = keywords[k].toLowerCase();
+  for (let k = 0; k < exactNames.length; k++) {
+    const target = exactNames[k].toLowerCase().trim();
+    const idx = lower.indexOf(target);
+    if (idx !== -1) return idx;
+  }
+  for (let k = 0; k < (fallbackKeywords || []).length; k++) {
+    const kw = fallbackKeywords[k].toLowerCase();
     for (let i = 0; i < lower.length; i++) {
       if (lower[i].indexOf(kw) !== -1) return i;
     }
@@ -105,24 +112,36 @@ function findCol_(headers, keywords) {
   return -1;
 }
 
-function mapRowToAlumni_(rowNumber, headers, values) {
-  const cName = findCol_(headers, ['full name', 'first name', 'student name', 'alumni name', 'name', 'નામ']);
-  const cMobile = findCol_(headers, ['mobile', 'phone', 'contact', 'મોબાઇલ', 'મોબાઈલ', 'નંબર']);
-  const cWa = findCol_(headers, ['whatsapp', 'વોટ્સએપ', 'વોટ્સેપ']);
-  const cSchool = findCol_(headers, ['school', 'institute', 'શાળા', 'સંસ્થા']);
-  const cYear = findCol_(headers, ['passing year', 'last study', 'year of study', 'batch', 'pass', 'અભ્યાસ વર્ષ', 'વર્ષ']);
-  const cBirth = findCol_(headers, ['birth place', 'native', 'જન્મસ્થળ', 'વતન']);
-  const cCity = findCol_(headers, ['current city', 'village', 'city', 'ગામ', 'શહેર']);
-  const cAddr = findCol_(headers, ['address', 'સરનામું']);
-  const cYob = findCol_(headers, ['year of birth', 'dob', 'birth year', 'જન્મ વર્ષ']);
-  const cQual = findCol_(headers, ['qualification', 'education', 'degree', 'લાયકાત', 'શિક્ષણ']);
-  const cOcc = findCol_(headers, ['occupation', 'profession', 'business', 'job', 'વ્યવસાય', 'નોકરી']);
-  const cEmail = findCol_(headers, ['email', 'e-mail', 'ઈમેલ']);
-  const cNote = findCol_(headers, ['note', 'remark', 'comment', 'નોંધ', 'માહિતી']);
-  const cTs = findCol_(headers, ['timestamp', 'date', 'સમય']);
+function val_(values, idx) {
+  return idx >= 0 && values[idx] !== undefined ? String(values[idx]).trim() : '';
+}
 
-  const name = cName >= 0 ? String(values[cName] || '').trim() : '';
+function mapRowToAlumni_(rowNumber, headers, values) {
+  const cTs = findCol_(headers, ['Timestamp'], ['timestamp', 'સમય']);
+  const cName = findCol_(headers, ['Full Name'], ['full name', 'first name', 'name', 'નામ']);
+  const cCode = findCol_(headers, ['Country Code'], ['country code']);
+  const cMob = findCol_(headers, ['Mobile / WhatsApp Number'], ['mobile', 'phone', 'મોબાઇલ', 'મોબાઈલ']);
+  const cFullNum = findCol_(headers, ['Full Number'], ['full number']);
+  const cBirth = findCol_(headers, ['Birth Place / Native Place'], ['birth place', 'native', 'જન્મસ્થળ', 'વતન']);
+  const cAddr = findCol_(headers, ['Current Address'], ['address', 'સરનામું']);
+  const cSchool = findCol_(headers, ['School'], ['school', 'institute', 'શાળા']);
+  const cYear = findCol_(headers, ['Last Study Year'], ['last study year', 'passing year', 'batch', 'વર્ષ']);
+  const cYob = findCol_(headers, ['Year of Birth'], ['year of birth', 'dob', 'જન્મ વર્ષ']);
+  const cQual = findCol_(headers, ['Highest Educational Qualification'], ['qualification', 'education', 'લાયકાત']);
+  const cCity = findCol_(headers, ['Current Village / City'], ['current village', 'current city', 'village', 'city', 'ગામ']);
+  const cEmail = findCol_(headers, ['Email ID'], ['email', 'e-mail', 'ઈમેલ']);
+  const cOcc = findCol_(headers, ['Current Occupation / Job / Business'], ['occupation', 'profession', 'job', 'વ્યવસાય']);
+  const cDiffWa = findCol_(headers, ['Different WhatsApp Number'], ['different whatsapp']);
+  const cNote = findCol_(headers, ['Additional Information / Note'], ['additional information', 'note', 'remark', 'નોંધ']);
+
+  const name = val_(values, cName);
   if (!name) return null;
+
+  // Prefer "Full Number" (already contains country code), else combine Country Code + Mobile
+  const fullNum = val_(values, cFullNum);
+  const rawCode = val_(values, cCode);
+  const rawMob = val_(values, cMob);
+  const mobile = fullNum || (rawCode && rawMob && rawMob.indexOf('+') !== 0 ? (rawCode + ' ' + rawMob) : rawMob);
 
   const rawObj = {};
   for (let i = 0; i < headers.length; i++) {
@@ -132,31 +151,32 @@ function mapRowToAlumni_(rowNumber, headers, values) {
   return {
     rowNumber: rowNumber,
     fullName: name,
-    mobile: cMobile >= 0 ? String(values[cMobile] || '').trim() : '',
-    whatsapp: cWa >= 0 ? String(values[cWa] || '').trim() : '',
-    school: cSchool >= 0 ? String(values[cSchool] || '').trim() : '',
-    lastStudyYear: cYear >= 0 ? String(values[cYear] || '').trim() : '',
-    birthPlace: cBirth >= 0 ? String(values[cBirth] || '').trim() : '',
-    currentCity: cCity >= 0 ? String(values[cCity] || '').trim() : '',
-    currentAddress: cAddr >= 0 ? String(values[cAddr] || '').trim() : '',
-    yearOfBirth: cYob >= 0 ? String(values[cYob] || '').trim() : '',
-    qualification: cQual >= 0 ? String(values[cQual] || '').trim() : '',
-    occupation: cOcc >= 0 ? String(values[cOcc] || '').trim() : '',
-    email: cEmail >= 0 ? String(values[cEmail] || '').trim() : '',
-    additionalNote: cNote >= 0 ? String(values[cNote] || '').trim() : '',
-    timestamp: cTs >= 0 ? String(values[cTs] || '').trim() : '',
+    mobile: mobile,
+    whatsapp: val_(values, cDiffWa) || mobile,
+    school: val_(values, cSchool),
+    lastStudyYear: val_(values, cYear),
+    birthPlace: val_(values, cBirth),
+    currentCity: val_(values, cCity),
+    currentAddress: val_(values, cAddr),
+    yearOfBirth: val_(values, cYob),
+    qualification: val_(values, cQual),
+    occupation: val_(values, cOcc),
+    email: val_(values, cEmail),
+    additionalNote: val_(values, cNote),
+    timestamp: val_(values, cTs),
     rawRow: rawObj,
   };
 }
 
 /**
- * Push ONLY unsynced rows from SOURCE_SHEET_NAME -> Supabase alumni_master.
+ * Push ONLY unsynced rows from `Alumnidata` -> Supabase alumni_master.
+ * First run safely scans from row 2 and server skips all duplicates already in DB.
  */
 function pushNewAlumniToSupabase() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SOURCE_SHEET_NAME);
   if (!sheet) {
-    throw new Error('Sheet tab "' + SOURCE_SHEET_NAME + '" not found. Update SOURCE_SHEET_NAME in AmrutSync.gs.');
+    throw new Error('Sheet tab "' + SOURCE_SHEET_NAME + '" not found.');
   }
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return { received: 0, inserted: 0, skippedExisting: 0 };
@@ -201,7 +221,7 @@ function pushNewAlumniToSupabase() {
 
 /**
  * Call this 1-line helper right after your existing Apps Script appends a new
- * registration row for instant (<1 second) push into Supabase!
+ * registration row to `Alumnidata` for instant (<1 second) push into Supabase!
  */
 function pushLastRowToAmrut_() {
   try {
@@ -230,7 +250,7 @@ function writeTab_(ss, tabName, rows) {
 
 /**
  * Pull live registrations, Day 1 & Day 2 attendance, and Meal Passes from Supabase
- * into 4 separate read-only tabs (NEVER touches your input registration tab!).
+ * into 4 separate read-only tabs (NEVER touches `Alumnidata`!).
  */
 function pullLiveSnapshotFromSupabase() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -265,5 +285,5 @@ function setupAutoSyncTrigger() {
     }
   }
   ScriptApp.newTrigger('runFullAmrutSync').timeBased().everyMinutes(5).create();
-  SpreadsheetApp.getUi().alert('Auto Sync enabled! Every 5 minutes this Sheet and Supabase will sync both ways.');
+  SpreadsheetApp.getUi().alert('Auto Sync enabled! Every 5 minutes `Alumnidata` and Supabase will sync both ways.');
 }
