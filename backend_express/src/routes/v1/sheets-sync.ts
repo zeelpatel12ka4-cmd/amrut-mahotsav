@@ -319,7 +319,7 @@ sheetsSyncRouter.get(
     const [regsRes, attRes, schoolsRes, mealTypesRes, selRes, allocRes, issueRes, alumniCountRes] = await Promise.all([
       admin
         .from('event_registrations')
-        .select('id, registration_id, full_name, mobile_e164, school_id, school_other_text, last_study_year, village, current_city, source, status, created_at')
+        .select('id, registration_id, full_name, mobile_e164, school_id, school_other_text, last_study_year, village, current_city, current_address, occupation, source, status, created_at')
         .neq('status', 'deactivated')
         .order('created_at', { ascending: true }),
       admin
@@ -400,7 +400,7 @@ sheetsSyncRouter.get(
     }
 
     const regRows: (string | number | boolean | null)[][] = [
-      ['Registration ID', 'First Name', 'Mobile', 'School', 'Passing Year', 'Village', 'Source', 'Status', 'Day 1', 'Day 2', 'Selected Meals', 'Created At'],
+      ['Registration ID', 'First Name', 'Mobile', 'School', 'Passing Year', 'Village', 'Source', 'Status', 'Day 1', 'Day 2', 'Selected Meals', 'Created At', 'Current Address', 'Current Occupation'],
     ];
     const mealRows: (string | number | boolean | null)[][] = [
       ['Registration ID', 'Name', 'Village', 'Event Date', 'Meal', 'Selected', 'Allocated Qty', 'Issued Qty', 'Remaining Qty'],
@@ -430,6 +430,8 @@ sheetsSyncRouter.get(
         day2ByReg.has(rid) ? 'YES' : 'NO',
         selLabels,
         r.created_at,
+        r.current_address ?? '',
+        r.occupation ?? '',
       ].map(sanitizeSpreadsheetCell));
 
       for (const mt of mealTypes) {

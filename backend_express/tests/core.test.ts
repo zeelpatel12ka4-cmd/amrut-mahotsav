@@ -85,7 +85,7 @@ describe('Validation schema blocks photo & internal admin spoofing', () => {
       fullName: 'Zeel',
       mobile: '9876543210',
       schoolOtherText: 'SRSV',
-      village: 'Jotana',
+      currentAddress: 'Jotana, Mehsana',
       photo: 'data:image/png;base64,abc',
       status: 'confirmed',
     });

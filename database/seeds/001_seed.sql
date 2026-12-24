@@ -37,21 +37,21 @@ INSERT INTO public.schools (code, name_gu, name_en, aliases, is_active, sort_ord
     'સાર્વજનિક વિદ્યાલય જાકાસણા',
     'Sarvajanik Vidyalaya Jakasana',
     ARRAY['સાર્વજનિક વિધાલય  જાકાસણા', 'સાર્વજનિક વિદ્યાલય જાકાસણા'],
-    true, 10
+    false, 10
   ),
   (
     'EXT_SID_JAK_PRATH',
     'સિદોસણા / જાકાસણા પ્રાથમિક શાળા',
     'Sidosana / Jakasana Primary School',
     ARRAY['Sidosana Prathmik Sala, Jakasana Prathmik Sala'],
-    true, 11
+    false, 11
   ),
   (
     'EXT_MANGAL_MUD',
     'મંગલ સાધન હાઈસ્કૂલ મુદરડા',
     'Mangal Sadhan High School Mudarda',
     ARRAY['મંગલ સાધન હાઈસ્કૂલ મુદરડા'],
-    true, 12
+    false, 12
   )
 ON CONFLICT (code) DO NOTHING;
 

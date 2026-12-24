@@ -15,6 +15,8 @@ interface StudentRow {
   last_study_year: number | null;
   village: string | null;
   current_city: string | null;
+  current_address: string | null;
+  occupation: string | null;
   source: string;
   status: string;
   duplicate_review_status: string;
@@ -34,7 +36,8 @@ export default function AdminStudentsPage() {
   const [formSchoolId, setFormSchoolId] = useState('');
   const [formSchoolOther, setFormSchoolOther] = useState('');
   const [formYear, setFormYear] = useState('');
-  const [formCity, setFormCity] = useState('');
+  const [formAddress, setFormAddress] = useState('');
+  const [formOccupation, setFormOccupation] = useState('');
   const [formReason, setFormReason] = useState('');
 
   const load = (query = q) => {
@@ -50,7 +53,7 @@ export default function AdminStudentsPage() {
 
   const openAdd = () => {
     setEditing(null);
-    setFormName(''); setFormMobile(''); setFormSchoolId(''); setFormSchoolOther(''); setFormYear(''); setFormCity(''); setFormReason('');
+    setFormName(''); setFormMobile(''); setFormSchoolId(''); setFormSchoolOther(''); setFormYear(''); setFormAddress(''); setFormOccupation(''); setFormReason('');
     setModalMode('add');
   };
 
@@ -61,7 +64,8 @@ export default function AdminStudentsPage() {
     setFormSchoolId(r.school_id ?? (r.school_other_text ? 'OTHER' : ''));
     setFormSchoolOther(r.school_other_text ?? '');
     setFormYear(r.last_study_year ? String(r.last_study_year) : '');
-    setFormCity(r.village ?? r.current_city ?? '');
+    setFormAddress(r.current_address ?? r.village ?? r.current_city ?? '');
+    setFormOccupation(r.occupation ?? '');
     setFormReason('');
     setModalMode('edit');
   };
@@ -78,10 +82,10 @@ export default function AdminStudentsPage() {
           body: JSON.stringify({
             fullName: formName,
             mobile: formMobile,
-            schoolId: isOther ? null : formSchoolId,
-            schoolOtherText: isOther ? formSchoolOther : null,
+            schoolId: formSchoolId || null,
             lastStudyYear: formYear.trim() ? Number(formYear) : null,
-            village: formCity.trim(),
+            currentAddress: formAddress.trim(),
+            occupation: formOccupation.trim() || null,
             selectedMealCodes: [],
             channel: 'web',
             confirmDistinctFromDuplicate: true,
@@ -97,7 +101,8 @@ export default function AdminStudentsPage() {
             schoolId: isOther ? null : formSchoolId,
             schoolOtherText: isOther ? formSchoolOther : null,
             lastStudyYear: formYear.trim() ? Number(formYear) : null,
-            village: formCity.trim() || null,
+            currentAddress: formAddress.trim() || null,
+            occupation: formOccupation.trim() || null,
             reason: formReason || 'Admin portal edit',
           }),
         });
@@ -163,7 +168,7 @@ export default function AdminStudentsPage() {
         <table className="w-full text-sm">
           <thead className="bg-[#f6ebd1] text-left text-xs text-[#3d0b16]">
             <tr>
-              <th className="p-3">Reg ID</th><th>First Name</th><th>Mobile</th><th>School</th><th>Year</th><th>Village</th><th>Source</th><th>Status</th><th className="p-3">Actions</th>
+              <th className="p-3">Reg ID</th><th>First Name</th><th>Mobile</th><th>School</th><th>Year</th><th>Current Address</th><th>Occupation</th><th>Source</th><th>Status</th><th className="p-3">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#f2e8da]">
@@ -174,7 +179,8 @@ export default function AdminStudentsPage() {
                 <td className="text-xs font-mono">{r.mobile_e164}</td>
                 <td className="text-xs">{r.schools?.name_gu ?? r.school_other_text ?? 'Other'}</td>
                 <td className="text-xs">{r.last_study_year ?? '—'}</td>
-                <td className="text-xs">{r.village ?? r.current_city ?? '—'}</td>
+                <td className="text-xs max-w-[200px] truncate" title={r.current_address ?? r.village ?? r.current_city ?? ''}>{r.current_address ?? r.village ?? r.current_city ?? '—'}</td>
+                <td className="text-xs">{r.occupation ?? '—'}</td>
                 <td className="text-xs text-[#6a5256]">{r.source}</td>
                 <td className="text-xs">{r.status}</td>
                 <td className="p-3 flex gap-1.5">
@@ -186,7 +192,7 @@ export default function AdminStudentsPage() {
               </tr>
             ))}
             {rows.length === 0 && (
-              <tr><td colSpan={9} className="p-8 text-center text-xs text-[#6a5256]">No matching registrations found.</td></tr>
+              <tr><td colSpan={10} className="p-8 text-center text-xs text-[#6a5256]">No matching registrations found.</td></tr>
             )}
           </tbody>
         </table>
@@ -204,14 +210,15 @@ export default function AdminStudentsPage() {
             <select required value={formSchoolId} onChange={(e) => setFormSchoolId(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm bg-white">
               <option value="">Select School *</option>
               {schools.map((s) => <option key={s.id} value={s.id}>{s.name_gu} ({s.name_en})</option>)}
-              <option value="OTHER">Other / અન્ય</option>
+              {modalMode === 'edit' && formSchoolId === 'OTHER' && <option value="OTHER">Other / અન્ય (legacy)</option>}
             </select>
-            {formSchoolId === 'OTHER' && (
+            {modalMode === 'edit' && formSchoolId === 'OTHER' && (
               <input required placeholder="Other School Name *" value={formSchoolOther} onChange={(e) => setFormSchoolOther(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
             )}
+            <textarea required rows={2} placeholder="Current Address *" value={formAddress} onChange={(e) => setFormAddress(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
             <div className="grid grid-cols-2 gap-2">
               <input type="number" min={1930} max={2026} placeholder="Year (optional)" value={formYear} onChange={(e) => setFormYear(e.target.value)} className="rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
-              <input required placeholder="Village *" value={formCity} onChange={(e) => setFormCity(e.target.value)} className="rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
+              <input placeholder="Occupation (optional)" value={formOccupation} onChange={(e) => setFormOccupation(e.target.value)} className="rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
             </div>
             {modalMode === 'edit' && (
               <input placeholder="Audit Reason (e.g., typo fix)" value={formReason} onChange={(e) => setFormReason(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />

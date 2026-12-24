@@ -22,7 +22,8 @@ interface RegResult {
   capabilityToken: string;
   mobileVerified: boolean;
   duplicateWarnings: number;
-  village?: string;
+  currentAddress?: string;
+  occupation?: string | null;
   selectedMealCodes?: string[];
 }
 
@@ -31,13 +32,13 @@ export default function RegisterPage() {
   const isGu = locale === 'gu';
   const [config, setConfig] = useState<PublicConfig | null>(null);
 
-  // Simplified 5-field New Registration Form + 6 Meal Checkboxes (NO qty inputs, NO photo!)
+  // Registration Form (4 active schools, Current Address required, Current Occupation optional) + 6 Meal Checkboxes
   const [firstName, setFirstName] = useState('');
   const [mobile, setMobile] = useState('');
   const [schoolId, setSchoolId] = useState('');
-  const [schoolOther, setSchoolOther] = useState('');
   const [lastStudyYear, setLastStudyYear] = useState('');
-  const [village, setVillage] = useState('');
+  const [currentAddress, setCurrentAddress] = useState('');
+  const [occupation, setOccupation] = useState('');
   const [selectedMealCodes, setSelectedMealCodes] = useState<string[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
@@ -57,13 +58,18 @@ export default function RegisterPage() {
     setError(null);
     setDuplicateConflict(null);
     const nameTrim = firstName.trim();
-    const villageTrim = village.trim();
+    const addressTrim = currentAddress.trim();
+    const occupationTrim = occupation.trim();
     if (!nameTrim) {
       setError(isGu ? 'પ્રથમ નામ દાખલ કરો.' : 'First name is required.');
       return;
     }
-    if (villageTrim.length < 2) {
-      setError(isGu ? 'ગામનું નામ દાખલ કરો.' : 'Village is required.');
+    if (!schoolId) {
+      setError(isGu ? 'શાળા / સંસ્થા પસંદ કરો.' : 'Please select a school / institute.');
+      return;
+    }
+    if (addressTrim.length < 2) {
+      setError(isGu ? 'હાલનું સરનામું દાખલ કરો.' : 'Current address is required.');
       return;
     }
     const yearTrim = lastStudyYear.trim();
@@ -75,17 +81,16 @@ export default function RegisterPage() {
 
     setSubmitting(true);
     try {
-      const isOther = schoolId === 'OTHER' || !schoolId;
       const res = await apiRequest<RegResult>('/registrations', {
         method: 'POST',
         idempotencyKey: confirmDistinct ? `${idemKey}-distinct` : idemKey,
         body: JSON.stringify({
           fullName: nameTrim,
           mobile: mobile.trim(),
-          schoolId: isOther ? null : schoolId,
-          schoolOtherText: isOther ? schoolOther.trim() : null,
+          schoolId,
           lastStudyYear: parsedYear,
-          village: villageTrim,
+          currentAddress: addressTrim,
+          occupation: occupationTrim || null,
           selectedMealCodes,
           channel: 'web',
           confirmDistinctFromDuplicate: confirmDistinct,
@@ -131,8 +136,9 @@ export default function RegisterPage() {
             <div>
               <p className="font-bold text-lg text-[#3d0b16]">{firstName.trim()}</p>
               <p className="text-xs text-[#6a5256]">
-                {result.village ?? village.trim()}
+                {result.currentAddress ?? currentAddress.trim()}
                 {lastStudyYear.trim() ? ` • ${lastStudyYear.trim()}` : ''}
+                {(result.occupation ?? occupation.trim()) ? ` • ${result.occupation ?? occupation.trim()}` : ''}
               </p>
             </div>
             {qrDataUrl && (
@@ -273,7 +279,6 @@ export default function RegisterPage() {
                   {(config?.schools ?? []).map((s) => (
                     <option key={s.id} value={s.id}>{isGu ? s.name_gu : s.name_en}</option>
                   ))}
-                  <option value="OTHER">Other / અન્ય</option>
                 </select>
               </label>
 
@@ -291,26 +296,25 @@ export default function RegisterPage() {
               </label>
             </div>
 
-            {schoolId === 'OTHER' && (
-              <label className="block">
-                <span className="text-sm font-semibold">{t.fields.schoolOther} <span className="text-red-700">*</span></span>
-                <input
-                  required
-                  value={schoolOther}
-                  onChange={(e) => setSchoolOther(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5 text-base"
-                />
-              </label>
-            )}
+            <label className="block">
+              <span className="text-sm font-semibold">{t.fields.currentAddress} <span className="text-red-700">*</span></span>
+              <textarea
+                required
+                rows={2}
+                value={currentAddress}
+                onChange={(e) => setCurrentAddress(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-[#6b1426]"
+                placeholder={isGu ? 'ઘર નં., સોસાયટી, વિસ્તાર, ગામ/શહેર' : 'House no., society, area, village/city'}
+              />
+            </label>
 
             <label className="block">
-              <span className="text-sm font-semibold">{t.fields.village ?? 'Village'} <span className="text-red-700">*</span></span>
+              <span className="text-sm font-semibold">{t.fields.occupation}</span>
               <input
-                required
-                value={village}
-                onChange={(e) => setVillage(e.target.value)}
+                value={occupation}
+                onChange={(e) => setOccupation(e.target.value)}
                 className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-[#6b1426]"
-                placeholder={isGu ? 'દા.ત. જોટાણા / Jotana' : 'e.g. Jotana / જોટાણા'}
+                placeholder={isGu ? 'દા.ત. શિક્ષક, વ્યવસાય, નોકરી (મરજિયાત)' : 'e.g. Teacher, Business, Job (optional)'}
               />
             </label>
           </div>

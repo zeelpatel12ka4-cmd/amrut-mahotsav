@@ -22,36 +22,42 @@ import { buildExportBuffer } from '../src/integrations/excel/master-workbook.js'
 import { createApp } from '../src/app.js';
 
 describe('Simplified Registration Form validation (Parts 2, 3, 5)', () => {
-  it('accepts valid 5 fields with optional blank year & zero meals', () => {
+  it('accepts valid fields with mandatory currentAddress, optional blank year, occupation & zero meals', () => {
     const parsed = RegistrationInputSchema.safeParse({
       fullName: '  Ramesh  ',
       mobile: '9876543210',
       schoolOtherText: 'Shree Ram Sarva Vidyalaya',
       lastStudyYear: '',
-      village: '  Jotana  ',
+      currentAddress: '  12, Sardar Patel Society, Jotana  ',
+      occupation: '',
       selectedMealCodes: [],
     });
     expect(parsed.success).toBe(true);
     if (parsed.success) {
       expect(parsed.data.fullName).toBe('Ramesh');
       expect(parsed.data.lastStudyYear).toBeNull();
-      expect(parsed.data.village).toBe('Jotana');
+      expect(parsed.data.currentAddress).toBe('12, Sardar Patel Society, Jotana');
+      expect(parsed.data.occupation).toBeNull();
       expect(parsed.data.selectedMealCodes).toEqual([]);
     }
   });
 
-  it('accepts Gujarati first name, Gujarati village, and all 6 meal options', () => {
+  it('accepts Gujarati first name, Gujarati address, occupation, and all 6 meal options', () => {
     const parsed = RegistrationInputSchema.safeParse({
       fullName: 'રમેશભાઈ',
       mobile: '+91 98765 43210',
       schoolOtherText: 'શ્રી રામ સર્વ વિદ્યાલય',
-      village: 'જોટાણા',
+      currentAddress: 'જોટાણા, મહેસાણા, ગુજરાત',
+      occupation: 'શિક્ષક',
       selectedMealCodes: ['d1_breakfast', 'd1_lunch', 'd1_dinner', 'd2_breakfast', 'd2_lunch', 'd2_dinner'],
     });
     expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.occupation).toBe('શિક્ષક');
+    }
   });
 
-  it('rejects missing village, missing school, duplicate meal codes, or quantity tampering', () => {
+  it('rejects missing currentAddress, missing school, duplicate meal codes, or quantity tampering', () => {
     expect(RegistrationInputSchema.safeParse({
       fullName: 'Ramesh',
       mobile: '9876543210',
@@ -61,14 +67,14 @@ describe('Simplified Registration Form validation (Parts 2, 3, 5)', () => {
     expect(RegistrationInputSchema.safeParse({
       fullName: 'Ramesh',
       mobile: '9876543210',
-      village: 'Jotana',
+      currentAddress: 'Jotana, Mehsana',
     }).success).toBe(false);
 
     expect(RegistrationInputSchema.safeParse({
       fullName: 'Ramesh',
       mobile: '9876543210',
       schoolOtherText: 'SRSV',
-      village: 'Jotana',
+      currentAddress: 'Jotana, Mehsana',
       selectedMealCodes: ['d1_lunch', 'd1_lunch'],
     }).success).toBe(false);
 
@@ -77,7 +83,7 @@ describe('Simplified Registration Form validation (Parts 2, 3, 5)', () => {
       fullName: 'Ramesh',
       mobile: '9876543210',
       schoolOtherText: 'SRSV',
-      village: 'Jotana',
+      currentAddress: 'Jotana, Mehsana',
       mealQuantities: { d1_lunch: 5 },
     }).success).toBe(false);
   });

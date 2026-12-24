@@ -74,7 +74,7 @@ export async function createRegistration(
   if (opts.idempotencyKey && opts.idempotencyKey.trim()) {
     const { data: existingIdem } = await admin
       .from('event_registrations')
-      .select('id, registration_id, status, duplicate_review_status, mobile_verified, village, qr_tokens(status, token_encrypted), meal_selections(selected, meal_types(code, sort_order))')
+      .select('id, registration_id, status, duplicate_review_status, mobile_verified, village, current_address, occupation, qr_tokens(status, token_encrypted), meal_selections(selected, meal_types(code, sort_order))')
       .eq('idempotency_key', opts.idempotencyKey.trim())
       .maybeSingle();
     if (existingIdem) {
@@ -93,6 +93,8 @@ export async function createRegistration(
         replayed: true,
         mobileVerified: Boolean(existingIdem.mobile_verified),
         village: (existingIdem.village as string | null) ?? null,
+        currentAddress: (existingIdem.current_address as string | null) ?? null,
+        occupation: (existingIdem.occupation as string | null) ?? null,
         selectedMealCodes: selRows,
         qrPayloadUrl: qrToken ? buildQrVerificationUrl(qrToken) : '',
         capabilityToken: signCapabilityToken(String(existingIdem.id)),
@@ -117,7 +119,9 @@ export async function createRegistration(
     );
   }
 
-  const villageClean = trimCollapseSpaces(input.village);
+  const currentAddressClean = trimCollapseSpaces(input.currentAddress);
+  const occupationClean = input.occupation ? trimCollapseSpaces(input.occupation) : null;
+  const villageClean = input.village ? trimCollapseSpaces(input.village) : null;
   const whatsappRaw = input.whatsappSameAsMobile ? input.mobile : (input.whatsapp ?? null);
   const whatsappNorm = whatsappRaw ? normalizePhone(whatsappRaw) : null;
   const fullNameClean = trimCollapseSpaces(input.fullName);
@@ -248,11 +252,11 @@ export async function createRegistration(
     p_last_study_year: lastStudyYearVal,
     p_village: villageClean,
     p_birth_place: input.birthPlace ?? null,
-    p_current_city: input.currentCity || villageClean,
-    p_current_address: input.currentAddress ?? null,
+    p_current_city: input.currentCity || villageClean || null,
+    p_current_address: currentAddressClean,
     p_year_of_birth: input.yearOfBirth ?? null,
     p_qualification: input.qualification ?? null,
-    p_occupation: input.occupation ?? null,
+    p_occupation: occupationClean,
     p_email: input.email || null,
     p_additional_note: input.additionalNote ?? null,
     p_source: source,
@@ -304,6 +308,8 @@ export async function createRegistration(
     replayed: Boolean(rpcRes.replayed),
     mobileVerified: false,
     village: villageClean,
+    currentAddress: currentAddressClean,
+    occupation: occupationClean,
     selectedMealCodes: Array.isArray(rpcRes.selected_codes) ? (rpcRes.selected_codes as string[]) : [],
     qrPayloadUrl: buildQrVerificationUrl(returnedQr),
     capabilityToken,
@@ -444,10 +450,14 @@ export async function updateRegistration(
   }
   if (patch.birthPlace !== undefined) updates.birth_place = patch.birthPlace;
   if (patch.currentCity !== undefined) updates.current_city = patch.currentCity;
-  if (patch.currentAddress !== undefined) updates.current_address = patch.currentAddress;
+  if (patch.currentAddress !== undefined) {
+    updates.current_address = patch.currentAddress ? trimCollapseSpaces(patch.currentAddress) : null;
+  }
   if (patch.yearOfBirth !== undefined) updates.year_of_birth = patch.yearOfBirth;
   if (patch.qualification !== undefined) updates.qualification = patch.qualification;
-  if (patch.occupation !== undefined) updates.occupation = patch.occupation;
+  if (patch.occupation !== undefined) {
+    updates.occupation = patch.occupation ? trimCollapseSpaces(patch.occupation) : null;
+  }
   if (patch.email !== undefined) updates.email = patch.email || null;
   if (patch.additionalNote !== undefined) updates.additional_note = patch.additionalNote;
 

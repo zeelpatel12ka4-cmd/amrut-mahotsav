@@ -43,18 +43,24 @@ export const RegistrationInputSchema = z
       .union([z.coerce.number().int().min(1930, 'Enter a valid 4-digit year (1930–2026)').max(2026), z.literal(''), z.null()])
       .optional()
       .transform((v) => (v === '' || v === undefined ? null : v)),
-    village: z.string().trim().min(2, 'Village is required').max(120),
+    currentAddress: z.string().trim().min(2, 'Current address is required').max(500),
+    occupation: z
+      .union([z.string().trim().max(150), z.literal(''), z.null()])
+      .optional()
+      .transform((v) => (v === '' || v === undefined ? null : v)),
     selectedMealCodes: MealCodeListSchema.optional().default([]),
 
     // Retained optional legacy fields for backward API compatibility (hidden in new registration UI)
+    village: z
+      .union([z.string().trim().max(120), z.literal(''), z.null()])
+      .optional()
+      .transform((v) => (v === '' || v === undefined ? null : v)),
     whatsappSameAsMobile: z.boolean().optional(),
     whatsapp: z.string().trim().max(25).optional().nullable(),
     birthPlace: z.string().trim().max(120).optional().nullable(),
     currentCity: z.string().trim().max(120).optional().nullable(),
-    currentAddress: z.string().trim().max(500).optional().nullable(),
     yearOfBirth: z.coerce.number().int().min(1900).max(2026).optional().nullable(),
     qualification: z.string().trim().max(120).optional().nullable(),
-    occupation: z.string().trim().max(150).optional().nullable(),
     email: z.string().trim().email('Invalid email format').max(180).optional().or(z.literal('')).nullable(),
     additionalNote: z.string().trim().max(1000).optional().nullable(),
 

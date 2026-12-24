@@ -17,7 +17,7 @@ describe('Regression — Existing Registration, Alumni Lookup & Historical NULL 
       mobile: '9876543210',
       schoolId: '11111111-1111-4111-8111-111111111111',
       lastStudyYear: null,
-      village: 'Jotana',
+      currentAddress: 'Jotana, Mehsana',
     });
     expect(parsed.success).toBe(true);
 

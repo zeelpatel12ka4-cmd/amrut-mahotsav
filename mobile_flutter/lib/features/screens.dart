@@ -334,9 +334,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   final _formKey = GlobalKey<FormState>();
   final _firstNameCtrl = TextEditingController();
   final _mobileCtrl = TextEditingController();
-  final _schoolOtherCtrl = TextEditingController();
   final _yearCtrl = TextEditingController();
-  final _villageCtrl = TextEditingController();
+  final _currentAddressCtrl = TextEditingController();
+  final _occupationCtrl = TextEditingController();
 
   List<Map<String, dynamic>> _schools = [];
   List<Map<String, dynamic>> _mealTypes = kFallbackMealTypes;
@@ -357,9 +357,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   void dispose() {
     _firstNameCtrl.dispose();
     _mobileCtrl.dispose();
-    _schoolOtherCtrl.dispose();
     _yearCtrl.dispose();
-    _villageCtrl.dispose();
+    _currentAddressCtrl.dispose();
+    _occupationCtrl.dispose();
     super.dispose();
   }
 
@@ -393,16 +393,16 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
     setState(() { _busy = true; _error = null; });
     try {
-      final isOther = _selectedSchoolId == 'OTHER' || _selectedSchoolId == null;
+      final occTrim = _occupationCtrl.text.trim();
       final data = await widget.api.post(
         '/registrations',
         {
           'fullName': _firstNameCtrl.text.trim(),
           'mobile': _mobileCtrl.text.trim(),
-          'schoolId': isOther ? null : _selectedSchoolId,
-          'schoolOtherText': isOther ? _schoolOtherCtrl.text.trim() : null,
+          'schoolId': _selectedSchoolId,
           'lastStudyYear': parsedYear,
-          'village': _villageCtrl.text.trim(),
+          'currentAddress': _currentAddressCtrl.text.trim(),
+          'occupation': occTrim.isEmpty ? null : occTrim,
           'selectedMealCodes': _selectedMealCodes.toList(),
           'channel': 'flutter',
           'confirmDistinctFromDuplicate': confirmDistinct,
@@ -515,21 +515,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                   DropdownButtonFormField<String>(
                     initialValue: _selectedSchoolId,
                     decoration: _dec(l.school, req: true),
-                    items: [
-                      ..._schools.map((s) => DropdownMenuItem(value: s['id'].toString(), child: Text(l.isGu ? s['name_gu'].toString() : s['name_en'].toString(), overflow: TextOverflow.ellipsis))),
-                      DropdownMenuItem(value: 'OTHER', child: Text(l.tr('અન્ય', 'Other'))),
-                    ],
+                    items: _schools
+                        .map((s) => DropdownMenuItem(value: s['id'].toString(), child: Text(l.isGu ? s['name_gu'].toString() : s['name_en'].toString(), overflow: TextOverflow.ellipsis)))
+                        .toList(),
                     onChanged: (v) => setState(() => _selectedSchoolId = v),
                     validator: (v) => v == null ? 'Required' : null,
                   ),
-                  if (_selectedSchoolId == 'OTHER') ...[
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _schoolOtherCtrl,
-                      decoration: _dec(l.tr('અન્ય શાળાનું નામ', 'Other school name'), req: true),
-                      validator: (v) => (v == null || v.trim().length < 2) ? 'Required' : null,
-                    ),
-                  ],
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _yearCtrl,
@@ -538,9 +529,15 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
-                    controller: _villageCtrl,
-                    decoration: _dec(l.village, req: true, hint: l.tr('દા.ત. જોટાણા / Jotana', 'e.g. Jotana')),
+                    controller: _currentAddressCtrl,
+                    maxLines: 2,
+                    decoration: _dec(l.currentAddress, req: true, hint: l.tr('ઘર નં., સોસાયટી, વિસ્તાર, ગામ/શહેર', 'House no., society, area, village/city')),
                     validator: (v) => (v == null || v.trim().length < 2) ? 'Required' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _occupationCtrl,
+                    decoration: _dec(l.occupation, req: false, hint: l.tr('દા.ત. શિક્ષક, વ્યવસાય, નોકરી', 'e.g. Teacher, Business, Job')),
                   ),
                   const SizedBox(height: 14),
                   MealSelectionCheckboxes(

@@ -224,7 +224,7 @@ v1Router.get('/registrations/search', requireAuth, requireRole('volunteer', 'adm
 
   let query = getSupabaseAdmin()
     .from('event_registrations')
-    .select('id, registration_id, full_name, mobile_e164, mobile_verified, school_id, school_other_text, last_study_year, village, current_city, source, status, duplicate_review_status, created_at, schools(name_gu, name_en), attendance(event_date, status)', { count: 'exact' })
+    .select('id, registration_id, full_name, mobile_e164, mobile_verified, school_id, school_other_text, last_study_year, village, current_city, current_address, occupation, source, status, duplicate_review_status, created_at, schools(name_gu, name_en), attendance(event_date, status)', { count: 'exact' })
     .order('created_at', { ascending: false })
     .range(from, from + pageSize - 1);
 
@@ -359,6 +359,8 @@ v1Router.post('/check-ins/resolve', requireAuth, requireRole('volunteer', 'admin
     schoolNameEn: (reg.schools as { name_en?: string } | null)?.name_en ?? reg.school_other_text ?? '',
     lastStudyYear: reg.last_study_year,
     village: (reg as { village?: string | null }).village ?? reg.current_city ?? null,
+    currentAddress: (reg as { current_address?: string | null }).current_address ?? null,
+    occupation: (reg as { occupation?: string | null }).occupation ?? null,
     mobileVerified: reg.mobile_verified,
     activeEventDate,
     day1CheckedIn: day1Done,
@@ -815,7 +817,9 @@ v1Router.post('/admin/imports/:id/commit', requireAuth, requireRole('admin', 'su
           schoolId: null,
           schoolOtherText: raw[schoolKey],
           lastStudyYear: year,
-          village: trimCollapseSpaces(raw['Village'] || raw['Current City'] || raw['Birth Place'] || 'Not specified'),
+          village: trimCollapseSpaces(raw['Village'] || '') || null,
+          currentAddress: trimCollapseSpaces(raw['Current Address'] || raw['Current City'] || raw['Village'] || 'Not specified'),
+          occupation: trimCollapseSpaces(raw['Occupation'] || raw['Current Occupation / Job / Business'] || '') || null,
           selectedMealCodes: [],
           channel: 'web',
           confirmDistinctFromDuplicate: false,
@@ -879,6 +883,8 @@ v1Router.post('/admin/exports', requireAuth, requireRole('admin', 'super_admin')
     { key: 'mobile_e164', label: 'Mobile' },
     { key: 'school', label: 'School' },
     { key: 'last_study_year', label: 'Last Study Year' },
+    { key: 'current_address', label: 'Current Address' },
+    { key: 'occupation', label: 'Current Occupation' },
     { key: 'current_city', label: 'Current City' },
     { key: 'source', label: 'Source' },
     { key: 'status', label: 'Status' },

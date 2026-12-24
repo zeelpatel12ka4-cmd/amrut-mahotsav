@@ -123,7 +123,7 @@ void main() {
     expect(find.text('Student Registration'), findsOneWidget);
   });
 
-  testWidgets('Simplified RegistrationScreen renders 5 fields + 6 meal checkboxes with NO qty and NO photo', (WidgetTester tester) async {
+  testWidgets('Updated RegistrationScreen renders Current Address (req), Occupation (opt), NO Village + 6 meal checkboxes', (WidgetTester tester) async {
     final locale = AppLocaleController();
     final api = _FakeApiClient();
 
@@ -134,7 +134,9 @@ void main() {
     expect(find.text('મોબાઇલ નંબર *'), findsOneWidget);
     expect(find.text('શાળા / સંસ્થા *'), findsOneWidget);
     expect(find.text('અભ્યાસ / પાસિંગ વર્ષ (મરજિયાત)'), findsOneWidget);
-    expect(find.text('ગામ *'), findsOneWidget);
+    expect(find.text('હાલનું સરનામું *'), findsOneWidget);
+    expect(find.text('વર્તમાન વ્યવસાય / નોકરી'), findsOneWidget);
+    expect(find.text('ગામ *'), findsNothing);
     expect(find.textContaining('ફોટોગ્રાફ જરૂરી નથી'), findsOneWidget);
     expect(find.byIcon(Icons.camera_alt), findsNothing);
 
