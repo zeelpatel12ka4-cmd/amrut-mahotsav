@@ -26,6 +26,7 @@ import type { CardLayoutConfig } from '../../integrations/pdf/id-card-template.j
 import { reconcileAndCompletePending } from '../../workers/sync-worker.js';
 import { CANONICAL_MEAL_TYPES, DEFAULT_MEAL_CONFIG, MEAL_COPY, isMealSelectionEditingAllowed, mapMealRpcError } from '../../utils/meals.js';
 import { loadMealCatalogAndConfig, loadRegistrationMeals, mealsRouter } from './meals.js';
+import { sheetsSyncRouter } from './sheets-sync.js';
 import {
   buildAndCacheSingleIdCardPdf,
   createRegistration,
@@ -65,6 +66,7 @@ const upload = multer({
 
 export const v1Router = Router();
 v1Router.use(mealsRouter);
+v1Router.use(sheetsSyncRouter);
 
 // 1. Health & Public Config
 v1Router.get('/health', async (_req, res) => {

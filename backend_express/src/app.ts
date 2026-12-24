@@ -26,7 +26,7 @@ export function createApp() {
     },
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Idempotency-Key', 'X-Capability-Token', 'X-Request-Id'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Idempotency-Key', 'X-Capability-Token', 'X-Request-Id', 'X-Sheets-Sync-Secret'],
   }));
   app.use(express.json({ limit: '1mb' }));
   const pinoHttp = (pinoHttpImport as unknown as { default?: typeof pinoHttpImport }).default ?? pinoHttpImport;

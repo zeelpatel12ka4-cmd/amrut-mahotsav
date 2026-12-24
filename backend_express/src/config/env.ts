@@ -33,6 +33,7 @@ const EnvSchema = z.object({
   IMPORTS_BUCKET: z.string().default('imports'),
 
   CHROMIUM_EXECUTABLE_PATH: z.string().default(''),
+  SHEETS_SYNC_SECRET: z.string().default(''),
 });
 
 const parsed = EnvSchema.parse(process.env);
