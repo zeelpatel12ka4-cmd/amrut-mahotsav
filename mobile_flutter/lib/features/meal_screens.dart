@@ -357,6 +357,8 @@ class _MealAllocationScreenState extends State<MealAllocationScreen> {
         'schoolNameEn': m['schoolNameEn'] ?? '',
         'lastStudyYear': m['lastStudyYear'],
         'checkedIn': false,
+        'day1CheckedIn': false,
+        'day2CheckedIn': false,
         'mealConfig': {'maxQtyPerMeal': 10},
         'meals': meals,
       };
@@ -418,6 +420,8 @@ class _MealAllocationScreenState extends State<MealAllocationScreen> {
       }) as Map;
       final map = Map<String, dynamic>.from(data);
       map['kind'] = 'registered';
+      map['day1CheckedIn'] = map['day1CheckedIn'] == true;
+      map['day2CheckedIn'] = map['day2CheckedIn'] == true;
       map['checkedIn'] = map['checkedIn'] == true || map['day1CheckedIn'] == true || map['day2CheckedIn'] == true;
       _hydrateCtrls(map['meals'] as List? ?? []);
       HapticFeedback.selectionClick();
@@ -476,6 +480,8 @@ class _MealAllocationScreenState extends State<MealAllocationScreen> {
       HapticFeedback.mediumImpact();
       if (mounted) {
         final totalIssued = (res['totalMealsIssued'] as num?)?.toInt() ?? 0;
+        final day2Now = res['day2CheckedInNow'] == true;
+        final day2Done = res['day2CheckedIn'] == true;
         setState(() {
           _resolved = {
             ..._resolved!,
@@ -483,14 +489,16 @@ class _MealAllocationScreenState extends State<MealAllocationScreen> {
             'registrationUuid': res['registrationUuid'],
             'registrationId': res['registrationId'],
             'checkedIn': true,
+            'day1CheckedIn': res['day1CheckedIn'] == true || _resolved!['day1CheckedIn'] == true,
+            'day2CheckedIn': day2Done,
             'checkInTime': res['checkInTime'],
             'meals': updatedMeals,
           };
           _reasonCtrl.clear();
           _statusColor = Colors.green.shade700;
           _statusMsg = widget.locale.tr(
-            'ચેક-ઇન પૂર્ણ ✓ (${res['registrationId']}) — કુલ $totalIssued ભોજન પાસ ઇશ્યૂ થયા!',
-            'Checked in ✓ (${res['registrationId']}) — $totalIssued meal pass(es) issued!',
+            'ચેક-ઇન પૂર્ણ ✓ (${res['registrationId']})${day2Now ? " • દિવસ ૨ (27 ડિસે.) આપમેળે ચેક-ઇન!" : day2Done ? " • દિવસ ૨ ✓" : ""} — કુલ $totalIssued ભોજન પાસ ઇશ્યૂ થયા!',
+            'Checked in ✓ (${res['registrationId']})${day2Now ? " • Day 2 (27 Dec) auto-checked in!" : day2Done ? " • Day 2 (27 Dec) ✓" : ""} — $totalIssued meal pass(es) issued!',
           );
         });
       }
@@ -509,6 +517,7 @@ class _MealAllocationScreenState extends State<MealAllocationScreen> {
     final meals = (_resolved?['meals'] as List? ?? []).cast<Map>();
     final maxQty = ((_resolved?['mealConfig'] as Map?)?['maxQtyPerMeal'] as num?)?.toInt() ?? 10;
     final isCheckedIn = _resolved?['checkedIn'] == true;
+    final isDay2CheckedIn = _resolved?['day2CheckedIn'] == true;
     final reducingIssued = meals.any((m) {
       final code = m['code'].toString();
       final val = int.tryParse(_qtyCtrls[code]?.text.trim() ?? '0') ?? 0;
@@ -586,6 +595,20 @@ class _MealAllocationScreenState extends State<MealAllocationScreen> {
                                       style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: isCheckedIn ? Colors.green.shade900 : Colors.amber.shade900),
                                     ),
                                   ),
+                                  if (isDay2CheckedIn) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: Colors.blue.shade100,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Text(
+                                        l.tr('દિવસ ૨ ✓', 'Day 2 (27 Dec) ✓'),
+                                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.blue.shade900),
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                               const SizedBox(height: 6),

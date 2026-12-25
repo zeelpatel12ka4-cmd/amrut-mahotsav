@@ -92,8 +92,8 @@ class OnboardingScreen extends StatelessWidget {
                             foregroundColor: WidgetStateProperty.resolveWith((states) => states.contains(WidgetState.selected) ? const Color(0xFF3D0B16) : Colors.white),
                           ),
                           segments: const [
-                            ButtonSegment(value: AppLang.gu, label: Text('ગુજરાતી')),
                             ButtonSegment(value: AppLang.en, label: Text('English')),
+                            ButtonSegment(value: AppLang.gu, label: Text('ગુજરાતી')),
                           ],
                           selected: {locale.lang},
                           onSelectionChanged: (s) => locale.setLang(s.first),

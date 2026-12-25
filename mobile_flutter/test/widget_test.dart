@@ -94,6 +94,8 @@ class _FakeApiClient extends ApiClient {
         'activeEventDate': '2026-12-26',
         'mealConfig': {'maxQtyPerMeal': 10},
         'checkedIn': false,
+        'day1CheckedIn': false,
+        'day2CheckedIn': true,
         'meals': [
           {'mealTypeId': 'mt-1', 'code': 'd1_breakfast', 'eventDate': '2026-12-26', 'nameEn': 'Morning Breakfast', 'nameGu': 'સવારનો નાસ્તો', 'selected': true, 'defaultQty': 1, 'allocatedQty': 3, 'issuedQty': 3, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
           {'mealTypeId': 'mt-2', 'code': 'd1_lunch', 'eventDate': '2026-12-26', 'nameEn': 'Lunch', 'nameGu': 'બપોરનું ભોજન', 'selected': true, 'defaultQty': 1, 'allocatedQty': 0, 'issuedQty': 0, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
@@ -110,22 +112,27 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('Onboarding renders Gujarati title and switches to English', (WidgetTester tester) async {
+  testWidgets('Onboarding defaults to English and switches to Gujarati (persisting choice)', (WidgetTester tester) async {
     await tester.pumpWidget(const AmrutMahotsavApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('અમૃત મહોત્સવ ૨૦૨૬'), findsOneWidget);
-    expect(find.text('1952 – 2026'), findsOneWidget);
-
-    await tester.tap(find.text('English'));
-    await tester.pumpAndSettle();
     expect(find.text('Amrut Mahotsav 2026'), findsOneWidget);
+    expect(find.text('1952 – 2026'), findsOneWidget);
     expect(find.text('Registered? / Get QR Pass'), findsOneWidget);
     expect(find.text('Student Registration'), findsNothing);
+
+    await tester.tap(find.text('ગુજરાતી'));
+    await tester.pumpAndSettle();
+    expect(find.text('અમૃત મહોત્સવ ૨૦૨૬'), findsOneWidget);
+
+    final reloaded = AppLocaleController();
+    await reloaded.load();
+    expect(reloaded.isGu, isTrue);
   });
 
   testWidgets('Updated RegistrationScreen renders Current Address (req), Occupation (opt), NO Village + 6 meal checkboxes', (WidgetTester tester) async {
     final locale = AppLocaleController();
+    await locale.setLang(AppLang.gu);
     final api = _FakeApiClient();
 
     await tester.pumpWidget(MaterialApp(home: RegistrationScreen(locale: locale, api: api)));
@@ -154,6 +161,7 @@ void main() {
 
   testWidgets('PreRegMealSelectionScreen withholds QR on save error and allows retry', (WidgetTester tester) async {
     final locale = AppLocaleController();
+    await locale.setLang(AppLang.gu);
     final api = _FakeApiClient()..failConfirm = true;
     final match = {
       'kind': 'registered',
@@ -199,11 +207,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Rameshbhai (Mock)'), findsOneWidget);
-    expect(find.text('Not Checked In'), findsOneWidget);
+    expect(find.text('Checked In ✓'), findsOneWidget);
+    expect(find.text('Day 2 (27 Dec) ✓'), findsOneWidget);
     expect(find.text('Pre-selected • Issued: 3'), findsOneWidget);
     expect(find.text('Pre-selected • Issued: 0'), findsOneWidget);
     expect(find.text('Not selected • Issued: 0'), findsOneWidget);
-    expect(find.text('Confirm Check-in & Issue Passes'), findsOneWidget);
+    expect(find.text('Update & Issue Meal Passes'), findsOneWidget);
     // All 3 meal rows have editable Qty TextFields (previously locked unselected row is NOW editable!)
     final fields = tester.widgetList<TextField>(find.byType(TextField)).toList();
     expect(fields.length, 3);

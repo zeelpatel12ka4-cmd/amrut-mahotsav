@@ -4,14 +4,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 enum AppLang { gu, en }
 
 class AppLocaleController extends ChangeNotifier {
-  AppLang _lang = AppLang.gu;
+  AppLang _lang = AppLang.en;
   AppLang get lang => _lang;
   bool get isGu => _lang == AppLang.gu;
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString('am_lang');
-    if (saved == 'en') _lang = AppLang.en;
+    if (saved == 'gu') {
+      _lang = AppLang.gu;
+    } else if (saved == 'en') {
+      _lang = AppLang.en;
+    }
     notifyListeners();
   }
 
