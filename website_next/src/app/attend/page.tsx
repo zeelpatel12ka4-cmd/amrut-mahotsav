@@ -90,7 +90,7 @@ interface ConfirmedPass {
  */
 export default function QuickAttendPage() {
   const router = useRouter();
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const isGu = locale === 'gu';
 
   const [config, setConfig] = useState<PublicConfig | null>(null);
@@ -318,6 +318,13 @@ export default function QuickAttendPage() {
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={qrDataUrl} alt="Digital Entry QR Code" className="w-52 h-52" />
                 </div>
+              </div>
+            )}
+
+            {!confirmed.attendanceMarked && (
+              <div className="rounded-xl bg-emerald-50 border border-emerald-300 px-4 py-3 text-left text-xs sm:text-sm text-emerald-950 space-y-1">
+                <p className="font-bold text-emerald-900">{t.mealPassNoticeTitle}</p>
+                <p className="leading-relaxed">{t.mealPassNoticeBody}</p>
               </div>
             )}
 

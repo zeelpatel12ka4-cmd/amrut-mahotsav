@@ -113,7 +113,39 @@ class DigitalPassView extends StatelessWidget {
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: kMaroon),
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
+                ],
+                if (!showVolunteerActions && attendancePending) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFECFDF5),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFF6EE7B7)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l.tr(
+                            'ભોજન પાસ માટેની આપની નોંધણી સફળતાપૂર્વક કન્ફર્મ થઈ ગઈ છે.',
+                            'Your registration for meal passes has been confirmed.',
+                          ),
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF064E3B)),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          l.tr(
+                            'કૃપા કરીને આ QR કોડ અથવા આપનો મોબાઇલ નંબર રજિસ્ટ્રેશન ડેસ્ક પર બતાવી આપના ભોજન પાસ તરત જ મેળવી લેશો.',
+                            'Please show this QR code or share your registered mobile number at the registration desk to collect your meal passes right away.',
+                          ),
+                          style: const TextStyle(fontSize: 12, height: 1.4, color: Color(0xFF065F46)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                 ],
                 Container(
                   width: double.infinity,
@@ -358,6 +390,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             qrPayloadUrl: data['qrPayloadUrl'].toString(),
             capabilityToken: data['capabilityToken']?.toString(),
             mobileVerified: data['mobileVerified'] == true,
+            attendancePending: !widget.isVolunteerMode,
             showVolunteerActions: widget.isVolunteerMode,
             selectedMealCodes: savedMeals,
             mealTypes: _mealTypes,

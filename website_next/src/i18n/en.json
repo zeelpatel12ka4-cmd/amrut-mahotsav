@@ -36,6 +36,8 @@
   "submit": "Submit Registration",
   "submitting": "Submitting...",
   "successTitle": "Your event registration is confirmed!",
+  "mealPassNoticeTitle": "Your registration for meal passes has been confirmed.",
+  "mealPassNoticeBody": "Please show this QR code or share your registered mobile number at the registration desk to collect your meal passes right away.",
   "downloadPdf": "Download ID Card PDF",
   "duplicateTitle": "Possible Duplicate Registration Found",
   "duplicateConfirmBtn": "Yes, I am a different person (shared family mobile)",

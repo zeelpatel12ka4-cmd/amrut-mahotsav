@@ -179,6 +179,10 @@ export default function RegisterPage() {
             {qrDataUrl && (
               <img src={qrDataUrl} alt="Event Entry QR Pass" className="mx-auto w-48 h-48 rounded-xl border border-[#e5d5bc] p-2 bg-white" />
             )}
+            <div className="rounded-xl bg-emerald-50 border border-emerald-300 px-4 py-3 text-left text-xs sm:text-sm text-emerald-950 space-y-1">
+              <p className="font-bold text-emerald-900">{t.mealPassNoticeTitle}</p>
+              <p className="leading-relaxed">{t.mealPassNoticeBody}</p>
+            </div>
             <div className="rounded-xl bg-[#fffaf0] border border-[#eadbc1] p-3 text-left text-xs space-y-1">
               <div className="flex items-center gap-1.5 font-bold text-[#6b1426]">
                 <Utensils className="w-3.5 h-3.5" />
