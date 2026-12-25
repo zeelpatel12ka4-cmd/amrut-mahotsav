@@ -3,7 +3,7 @@ import request from 'supertest';
 import ExcelJS from 'exceljs';
 import { normalizePhone, maskPhone } from '../src/utils/phone.js';
 import { normalizeNameForMatch, bigramSimilarity } from '../src/utils/normalize.js';
-import { scoreDuplicateCandidate, deriveOverallDuplicateStatus } from '../src/utils/duplicate.js';
+import { scoreDuplicateCandidate, deriveOverallDuplicateStatus, shouldPromptDuplicateConfirmation } from '../src/utils/duplicate.js';
 import {
   generateOpaqueQrToken,
   hashQrToken,
@@ -58,6 +58,19 @@ describe('Unicode Gujarati normalization & duplicate scorer', () => {
     );
     expect(s?.score).toBe(100);
     expect(s?.status).toBe('needs_review');
+  });
+
+  it('prompts confirmation whenever ANY active registration shares the mobile (e.g. Gujarati vs English name, blank year, or Other school)', () => {
+    const s = scoreDuplicateCandidate(
+      { fullName: 'રમેશભાઈ', mobileE164: '+919876543210', schoolId: 's1', lastStudyYear: null, yearOfBirth: null },
+      { id: 'c1', kind: 'event_registration', registrationId: 'AM26-000006', fullName: 'Ramesh', mobileE164: '+919876543210', schoolId: 's1', lastStudyYear: null, yearOfBirth: null },
+    );
+    expect(s?.status).toBe('possible_match');
+    expect(shouldPromptDuplicateConfirmation(s ? [s] : [], 1, false)).toBe(true);
+    // Explicitly confirmed family member sharing the mobile proceeds cleanly
+    expect(shouldPromptDuplicateConfirmation(s ? [s] : [], 1, true)).toBe(false);
+    // No matching phone and no needs_review match proceeds cleanly
+    expect(shouldPromptDuplicateConfirmation([], 0, false)).toBe(false);
   });
 });
 

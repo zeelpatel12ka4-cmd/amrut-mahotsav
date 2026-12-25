@@ -6,6 +6,7 @@ import { mapMealRpcError } from '../utils/meals.js';
 import {
   deriveOverallDuplicateStatus,
   mergeAndScoreCandidates,
+  shouldPromptDuplicateConfirmation,
 } from '../utils/duplicate.js';
 import {
   buildQrVerificationUrl,
@@ -164,9 +165,10 @@ export async function createRegistration(
   const [{ data: existingByPhone }, { data: existingBySchoolYear }, { data: refMatches }] = await Promise.all([
     admin
       .from('event_registrations')
-      .select('id, registration_id, full_name, mobile_e164, school_id, last_study_year, year_of_birth, status')
+      .select('id, registration_id, full_name, mobile_e164, school_id, school_other_text, last_study_year, year_of_birth, status, schools(name_gu, name_en), attendance(status)')
       .eq('mobile_e164', phone.e164!)
       .neq('status', 'deactivated')
+      .order('created_at', { ascending: true })
       .limit(20),
     schoolYearQuery,
     admin
@@ -211,17 +213,70 @@ export async function createRegistration(
 
   const overallDupStatus = deriveOverallDuplicateStatus(scored);
 
-  // If high-confidence active registration match & caller hasn't acknowledged shared-contact distinction:
-  const highMatch = scored.find((s) => s.kind === 'event_registration' && s.status === 'needs_review');
-  if (highMatch && !input.confirmDistinctFromDuplicate) {
+  // Stop & prompt whenever ANY active event_registration shares this mobile (catches Gujarati vs
+  // English names, blank passing year, or "Other" school!) OR a high-confidence match exists.
+  // Family members sharing a phone can still proceed by explicitly confirming `confirmDistinctFromDuplicate`.
+  const phoneRows = existingByPhone ?? [];
+  if (shouldPromptDuplicateConfirmation(scored, phoneRows.length, Boolean(input.confirmDistinctFromDuplicate))) {
+    const highMatch = scored.find((s) => s.kind === 'event_registration' && s.status === 'needs_review');
+    const seenIds = new Set<string>();
+    const existingMatches: {
+      id: string;
+      registrationId: string;
+      fullName: string;
+      schoolNameGu: string;
+      schoolNameEn: string;
+      lastStudyYear: number | null;
+      checkedIn: boolean;
+    }[] = [];
+
+    for (const r of phoneRows) {
+      const rid = String(r.id);
+      if (seenIds.has(rid)) continue;
+      seenIds.add(rid);
+      const sch = r.schools as { name_gu?: string; name_en?: string } | null;
+      const atts = (r.attendance as { status?: string }[] | null) ?? [];
+      existingMatches.push({
+        id: rid,
+        registrationId: String(r.registration_id),
+        fullName: String(r.full_name),
+        schoolNameGu: sch?.name_gu ?? String(r.school_other_text ?? ''),
+        schoolNameEn: sch?.name_en ?? String(r.school_other_text ?? ''),
+        lastStudyYear: r.last_study_year ?? null,
+        checkedIn: atts.some((a) => a.status === 'checked_in'),
+      });
+    }
+
+    // Fallback when matched purely by highMatch without same phone
+    if (existingMatches.length === 0 && highMatch) {
+      const matchRow = (existingBySchoolYear ?? []).find((r) => String(r.id) === highMatch.candidateId);
+      existingMatches.push({
+        id: highMatch.candidateId,
+        registrationId: String(highMatch.registrationId ?? matchRow?.registration_id ?? ''),
+        fullName: String(matchRow?.full_name ?? ''),
+        schoolNameGu: '',
+        schoolNameEn: '',
+        lastStudyYear: matchRow?.last_study_year ?? null,
+        checkedIn: false,
+      });
+    }
+
+    const primary = existingMatches[0];
+    const summaryEn = existingMatches
+      .slice(0, 3)
+      .map((m) => `${m.registrationId}${m.fullName ? ` (${m.fullName})` : ''}`)
+      .join(', ');
+    const summaryGu = summaryEn;
+
     throw Errors.conflict(
       'POSSIBLE_DUPLICATE_FOUND',
-      'A very similar event registration already exists. Confirm if this is a different person sharing the same mobile number.',
-      'આ જ વિગતો સાથે પહેલેથી નોંધણી મળેલ છે. જો તમે સમાન મોબાઇલ નંબર ધરાવતી અલગ વ્યક્તિ હોવ તો પુષ્ટિ કરો.',
+      `Already registered with this mobile/details: ${summaryEn}. Open the existing student instead of registering again, or confirm only if this is a different family member.`,
+      `આ મોબાઇલ / વિગતો સાથે પહેલેથી નોંધણી મળેલ છે: ${summaryGu}. ફરીથી નવી નોંધણી ન કરો — અગાઉની નોંધણી ખોલો, અથવા પરિવારના અલગ સભ્ય હોવ તો જ પુષ્ટિ કરો.`,
       {
-        existingRegistrationId: highMatch.registrationId,
-        score: highMatch.score,
-        signals: highMatch.signals,
+        existingRegistrationId: primary?.registrationId ?? highMatch?.registrationId,
+        existingMatches: existingMatches.slice(0, 5),
+        score: highMatch?.score ?? scored[0]?.score ?? 45,
+        signals: highMatch?.signals ?? scored[0]?.signals ?? { samePhone: true },
       },
     );
   }

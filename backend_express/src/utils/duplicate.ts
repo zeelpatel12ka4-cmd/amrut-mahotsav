@@ -118,3 +118,21 @@ export function mergeAndScoreCandidates(
   }
   return scored.sort((a, b) => b.score - a.score);
 }
+
+/**
+ * Returns true when registration submission MUST pause with 409 POSSIBLE_DUPLICATE_FOUND
+ * unless the user/volunteer explicitly confirms `confirmDistinctFromDuplicate: true`.
+ * Catches:
+ *  - Any active event_registration sharing the normalized mobile (even when Gujarati vs English
+ *    spelling lowers nameSimilarity, school is "Other", or passing year is blank!)
+ *  - Any high-confidence `needs_review` match across event_registrations.
+ */
+export function shouldPromptDuplicateConfirmation(
+  scored: ScoredDuplicate[],
+  existingPhoneMatchesCount: number,
+  confirmDistinctFromDuplicate: boolean,
+): boolean {
+  if (confirmDistinctFromDuplicate) return false;
+  if (existingPhoneMatchesCount > 0) return true;
+  return scored.some((s) => s.kind === 'event_registration' && s.status === 'needs_review');
+}

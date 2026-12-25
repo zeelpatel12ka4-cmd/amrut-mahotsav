@@ -44,7 +44,19 @@ export default function RegisterPage() {
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [duplicateConflict, setDuplicateConflict] = useState<{ existingRegistrationId?: string; message: string } | null>(null);
+  const [duplicateConflict, setDuplicateConflict] = useState<{
+    existingRegistrationId?: string;
+    message: string;
+    existingMatches?: {
+      id: string;
+      registrationId: string;
+      fullName: string;
+      schoolNameGu: string;
+      schoolNameEn: string;
+      lastStudyYear: number | null;
+      checkedIn: boolean;
+    }[];
+  } | null>(null);
   const [result, setResult] = useState<RegResult | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [idemKey] = useState(() => `web-${crypto.randomUUID()}`);
@@ -114,9 +126,21 @@ export default function RegisterPage() {
       }
     } catch (e) {
       if (e instanceof ApiError && e.code === 'POSSIBLE_DUPLICATE_FOUND') {
-        const d = (e.details ?? {}) as { existingRegistrationId?: string };
+        const d = (e.details ?? {}) as {
+          existingRegistrationId?: string;
+          existingMatches?: {
+            id: string;
+            registrationId: string;
+            fullName: string;
+            schoolNameGu: string;
+            schoolNameEn: string;
+            lastStudyYear: number | null;
+            checkedIn: boolean;
+          }[];
+        };
         setDuplicateConflict({
           existingRegistrationId: d.existingRegistrationId,
+          existingMatches: d.existingMatches ?? [],
           message: isGu ? e.messageGu ?? e.message : e.message,
         });
       } else {
@@ -224,21 +248,38 @@ export default function RegisterPage() {
           )}
 
           {duplicateConflict && (
-            <div className="rounded-xl bg-amber-50 border border-amber-300 p-4 space-y-3 text-amber-950">
+            <div className="rounded-xl bg-amber-50 border-2 border-amber-400 p-4 space-y-3 text-amber-950">
               <div className="flex items-start gap-2">
                 <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-amber-700" />
                 <div>
                   <p className="font-bold text-sm">{t.duplicateTitle}</p>
                   <p className="text-xs mt-1">{duplicateConflict.message}</p>
-                  {duplicateConflict.existingRegistrationId && (
-                    <p className="text-xs font-mono mt-1">Ref: {duplicateConflict.existingRegistrationId}</p>
-                  )}
                 </div>
               </div>
+              {(duplicateConflict.existingMatches ?? []).length > 0 && (
+                <div className="space-y-2">
+                  {(duplicateConflict.existingMatches ?? []).map((m) => (
+                    <div key={m.id} className="bg-white rounded-xl border border-amber-300 p-3 text-xs">
+                      <div className="font-bold text-[#3d0b16]">{m.fullName || 'Existing Registration'}</div>
+                      <div className="text-[#6a5256]">
+                        <span className="font-mono font-semibold text-[#6b1426]">{m.registrationId}</span>
+                        {m.schoolNameEn || m.schoolNameGu ? ` • ${isGu ? (m.schoolNameGu || m.schoolNameEn) : (m.schoolNameEn || m.schoolNameGu)}` : ''}
+                        {m.lastStudyYear ? ` • ${m.lastStudyYear}` : ''}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <Link
+                href="/attend"
+                className="block w-full text-center rounded-lg bg-emerald-700 text-white py-2.5 text-sm font-bold hover:bg-emerald-800"
+              >
+                {isGu ? 'પહેલેથી નોંધાયેલ છે? QR પાસ મેળવો →' : 'Already Registered? Get QR Pass →'}
+              </Link>
               <button
                 type="button"
                 onClick={() => void submitForm(true)}
-                className="w-full rounded-lg bg-amber-700 text-white py-2.5 text-sm font-semibold hover:bg-amber-800"
+                className="w-full rounded-lg border border-amber-700 bg-white text-amber-900 py-2 text-xs font-bold hover:bg-amber-100"
               >
                 {t.duplicateConfirmBtn}
               </button>

@@ -118,7 +118,19 @@ export default function AdminCheckInBackupPage() {
   const [regMeals, setRegMeals] = useState<string[]>([]);
   const [regSubmitting, setRegSubmitting] = useState(false);
   const [regIdemKey, setRegIdemKey] = useState(() => `volweb-${crypto.randomUUID()}`);
-  const [regDupConflict, setRegDupConflict] = useState<{ existingRegistrationId?: string; message: string } | null>(null);
+  const [regDupConflict, setRegDupConflict] = useState<{
+    existingRegistrationId?: string;
+    message: string;
+    existingMatches?: {
+      id: string;
+      registrationId: string;
+      fullName: string;
+      schoolNameGu: string;
+      schoolNameEn: string;
+      lastStudyYear: number | null;
+      checkedIn: boolean;
+    }[];
+  } | null>(null);
   const [lastRegisteredPdf, setLastRegisteredPdf] = useState<{ regId: string; href: string } | null>(null);
 
   // Unified QR / Check-in & Meals state
@@ -430,9 +442,21 @@ export default function AdminCheckInBackupPage() {
       });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'POSSIBLE_DUPLICATE_FOUND') {
-        const d = (e.details ?? {}) as { existingRegistrationId?: string };
+        const d = (e.details ?? {}) as {
+          existingRegistrationId?: string;
+          existingMatches?: {
+            id: string;
+            registrationId: string;
+            fullName: string;
+            schoolNameGu: string;
+            schoolNameEn: string;
+            lastStudyYear: number | null;
+            checkedIn: boolean;
+          }[];
+        };
         setRegDupConflict({
           existingRegistrationId: d.existingRegistrationId,
+          existingMatches: d.existingMatches ?? [],
           message: e.message,
         });
       } else {
@@ -582,24 +606,62 @@ export default function AdminCheckInBackupPage() {
           </div>
 
           {regDupConflict && (
-            <div className="rounded-xl bg-amber-50 border border-amber-300 p-4 space-y-2.5 text-amber-950">
+            <div className="rounded-xl bg-amber-50 border-2 border-amber-400 p-4 space-y-3 text-amber-950">
               <div className="flex items-start gap-2 text-xs">
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-amber-700" />
                 <div>
-                  <p className="font-bold">Possible duplicate found</p>
+                  <p className="font-bold text-sm">Already registered on this mobile number!</p>
                   <p className="mt-0.5">{regDupConflict.message}</p>
-                  {regDupConflict.existingRegistrationId && (
-                    <p className="font-mono mt-0.5">Ref: {regDupConflict.existingRegistrationId}</p>
-                  )}
                 </div>
               </div>
+              {(regDupConflict.existingMatches ?? []).length > 0 ? (
+                <div className="space-y-2">
+                  {(regDupConflict.existingMatches ?? []).map((m) => (
+                    <div key={m.id} className="bg-white rounded-xl border border-amber-300 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <div className="font-bold text-[#3d0b16]">{m.fullName || 'Existing Student'}</div>
+                        <div className="text-[#6a5256]">
+                          <span className="font-mono font-semibold text-[#6b1426]">{m.registrationId}</span>
+                          {m.schoolNameEn || m.schoolNameGu ? ` • ${m.schoolNameEn || m.schoolNameGu}` : ''}
+                          {m.lastStudyYear ? ` • Batch ${m.lastStudyYear}` : ''}
+                          {m.checkedIn ? ' • Checked In ✓' : ' • Pending'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setRegDupConflict(null);
+                          await resolvePass({ registrationId: m.registrationId }, 'manual');
+                          setTab('qr');
+                        }}
+                        className="rounded-lg bg-emerald-700 text-white px-3 py-2 text-xs font-bold hover:bg-emerald-800"
+                      >
+                        Open Existing Student →
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : regDupConflict.existingRegistrationId ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const id = regDupConflict.existingRegistrationId!;
+                    setRegDupConflict(null);
+                    await resolvePass({ registrationId: id }, 'manual');
+                    setTab('qr');
+                  }}
+                  className="w-full rounded-lg bg-emerald-700 text-white py-2 text-xs font-bold hover:bg-emerald-800"
+                >
+                  Open Existing Student ({regDupConflict.existingRegistrationId}) →
+                </button>
+              ) : null}
               <button
                 type="button"
                 disabled={regSubmitting}
                 onClick={() => void submitVolunteerRegistration(true)}
-                className="w-full rounded-lg bg-amber-700 text-white py-2 text-xs font-bold hover:bg-amber-800"
+                className="w-full rounded-lg border border-amber-700 bg-white text-amber-900 py-2 text-xs font-bold hover:bg-amber-100"
               >
-                Yes, different person (shared family mobile) — Register
+                No, this is a DIFFERENT family member sharing the mobile — Register New
               </button>
             </div>
           )}
