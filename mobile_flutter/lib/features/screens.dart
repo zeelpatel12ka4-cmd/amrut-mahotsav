@@ -127,20 +127,14 @@ class DigitalPassView extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          l.tr(
-                            'ભોજન પાસ માટેની આપની નોંધણી સફળતાપૂર્વક કન્ફર્મ થઈ ગઈ છે.',
-                            'Your registration for meal passes has been confirmed.',
-                          ),
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF064E3B)),
+                        const Text(
+                          'ભોજન પાસ માટેની આપની નોંધણી સફળતાપૂર્વક કન્ફર્મ થઈ ગઈ છે.',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF064E3B)),
                         ),
                         const SizedBox(height: 4),
-                        Text(
-                          l.tr(
-                            'કૃપા કરીને આ QR કોડ અથવા આપનો મોબાઇલ નંબર રજિસ્ટ્રેશન ડેસ્ક પર બતાવી આપના ભોજન પાસ તરત જ મેળવી લેશો.',
-                            'Please show this QR code or share your registered mobile number at the registration desk to collect your meal passes right away.',
-                          ),
-                          style: const TextStyle(fontSize: 12, height: 1.4, color: Color(0xFF065F46)),
+                        const Text(
+                          'કૃપા કરીને આ QR કોડ અથવા આપનો મોબાઇલ નંબર રજિસ્ટ્રેશન ડેસ્ક પર બતાવી આપના ભોજન પાસ તરત જ મેળવી લેશો.',
+                          style: TextStyle(fontSize: 12, height: 1.4, color: Color(0xFF065F46)),
                         ),
                       ],
                     ),
