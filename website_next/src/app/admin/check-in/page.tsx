@@ -111,6 +111,7 @@ export default function AdminCheckInBackupPage() {
   const [regFirstName, setRegFirstName] = useState('');
   const [regMobile, setRegMobile] = useState('');
   const [regSchoolId, setRegSchoolId] = useState('');
+  const [regSchoolOther, setRegSchoolOther] = useState('');
   const [regYear, setRegYear] = useState('');
   const [regAddress, setRegAddress] = useState('');
   const [regOccupation, setRegOccupation] = useState('');
@@ -368,6 +369,12 @@ export default function AdminCheckInBackupPage() {
       setFeedback({ kind: 'error', text: 'School selection is required.' });
       return;
     }
+    const isOtherSchool = regSchoolId === 'OTHER';
+    const schoolOtherTrim = regSchoolOther.trim();
+    if (isOtherSchool && schoolOtherTrim.length < 2) {
+      setFeedback({ kind: 'error', text: 'Please enter the school name for "Other".' });
+      return;
+    }
     if (addressTrim.length < 2) {
       setFeedback({ kind: 'error', text: 'Current address is required.' });
       return;
@@ -391,7 +398,8 @@ export default function AdminCheckInBackupPage() {
         body: JSON.stringify({
           fullName: nameTrim,
           mobile: regMobile.trim(),
-          schoolId: regSchoolId,
+          schoolId: isOtherSchool ? null : regSchoolId,
+          schoolOtherText: isOtherSchool ? schoolOtherTrim : null,
           lastStudyYear: parsedYear,
           currentAddress: addressTrim,
           occupation: occTrim || null,
@@ -407,6 +415,7 @@ export default function AdminCheckInBackupPage() {
       setRegFirstName('');
       setRegMobile('');
       setRegSchoolId('');
+      setRegSchoolOther('');
       setRegYear('');
       setRegAddress('');
       setRegOccupation('');
@@ -642,13 +651,18 @@ export default function AdminCheckInBackupPage() {
               <select
                 required
                 value={regSchoolId}
-                onChange={(e) => setRegSchoolId(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setRegSchoolId(next);
+                  if (next !== 'OTHER') setRegSchoolOther('');
+                }}
                 className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3 py-2.5 text-sm bg-white"
               >
                 <option value="">-- Select School --</option>
                 {schools.map((s) => (
                   <option key={s.id} value={s.id}>{s.name_en} ({s.name_gu})</option>
                 ))}
+                <option value="OTHER">Other / અન્ય</option>
               </select>
             </label>
             <label className="block">
@@ -663,6 +677,18 @@ export default function AdminCheckInBackupPage() {
                 className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3 py-2.5 text-sm"
               />
             </label>
+            {regSchoolId === 'OTHER' && (
+              <label className="block sm:col-span-2">
+                <span className="text-xs font-bold text-[#3d0b16]">Other School Name / અન્ય શાળાનું નામ <span className="text-red-700">*</span></span>
+                <input
+                  required
+                  value={regSchoolOther}
+                  onChange={(e) => setRegSchoolOther(e.target.value)}
+                  placeholder="Type full school / institute name"
+                  className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3 py-2.5 text-sm"
+                />
+              </label>
+            )}
           </div>
 
           <MealSelectionGrid

@@ -36,6 +36,7 @@ export default function RegisterPage() {
   const [firstName, setFirstName] = useState('');
   const [mobile, setMobile] = useState('');
   const [schoolId, setSchoolId] = useState('');
+  const [schoolOtherText, setSchoolOtherText] = useState('');
   const [lastStudyYear, setLastStudyYear] = useState('');
   const [currentAddress, setCurrentAddress] = useState('');
   const [occupation, setOccupation] = useState('');
@@ -71,6 +72,12 @@ export default function RegisterPage() {
       setError(isGu ? 'શાળા / સંસ્થા પસંદ કરો.' : 'Please select a school / institute.');
       return;
     }
+    const isOtherSchool = schoolId === 'OTHER';
+    const schoolOtherTrim = schoolOtherText.trim();
+    if (isOtherSchool && schoolOtherTrim.length < 2) {
+      setError(isGu ? 'કૃપા કરીને તમારી શાળાનું નામ દાખલ કરો.' : 'Please enter your school name.');
+      return;
+    }
     if (addressTrim.length < 2) {
       setError(isGu ? 'હાલનું સરનામું દાખલ કરો.' : 'Current address is required.');
       return;
@@ -90,7 +97,8 @@ export default function RegisterPage() {
         body: JSON.stringify({
           fullName: nameTrim,
           mobile: mobile.trim(),
-          schoolId,
+          schoolId: isOtherSchool ? null : schoolId,
+          schoolOtherText: isOtherSchool ? schoolOtherTrim : null,
           lastStudyYear: parsedYear,
           currentAddress: addressTrim,
           occupation: occupationTrim || null,
@@ -275,13 +283,18 @@ export default function RegisterPage() {
                 <select
                   required
                   value={schoolId}
-                  onChange={(e) => setSchoolId(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setSchoolId(next);
+                    if (next !== 'OTHER') setSchoolOtherText('');
+                  }}
                   className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5 text-base bg-white focus:outline-none focus:ring-2 focus:ring-[#6b1426]"
                 >
                   <option value="">-- Select / પસંદ કરો --</option>
                   {(config?.schools ?? []).map((s) => (
                     <option key={s.id} value={s.id}>{isGu ? s.name_gu : s.name_en}</option>
                   ))}
+                  <option value="OTHER">{isGu ? 'અન્ય (Other)' : 'Other / અન્ય'}</option>
                 </select>
               </label>
 
@@ -298,6 +311,21 @@ export default function RegisterPage() {
                 />
               </label>
             </div>
+
+            {schoolId === 'OTHER' && (
+              <label className="block">
+                <span className="text-sm font-semibold">
+                  {isGu ? 'તમારી શાળાનું નામ' : 'Enter Your School Name'} <span className="text-red-700">*</span>
+                </span>
+                <input
+                  required
+                  value={schoolOtherText}
+                  onChange={(e) => setSchoolOtherText(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3.5 py-2.5 text-base focus:outline-none focus:ring-2 focus:ring-[#6b1426]"
+                  placeholder={isGu ? 'શાળા / સંસ્થાનું પૂરું નામ લખો' : 'Type full school / institute name'}
+                />
+              </label>
+            )}
 
             <label className="block">
               <span className="text-sm font-semibold">{t.fields.currentAddress} <span className="text-red-700">*</span></span>

@@ -94,6 +94,11 @@ export default function AdminStudentsPage() {
     setMsg(null);
     try {
       const isOther = formSchoolId === 'OTHER' || !formSchoolId;
+      const otherTrim = formSchoolOther.trim();
+      if (isOther && otherTrim.length < 2) {
+        setMsg('Please enter the school name for "Other".');
+        return;
+      }
       if (modalMode === 'add') {
         await apiRequest('/registrations', {
           method: 'POST',
@@ -101,7 +106,8 @@ export default function AdminStudentsPage() {
           body: JSON.stringify({
             fullName: formName,
             mobile: formMobile,
-            schoolId: formSchoolId || null,
+            schoolId: isOther ? null : formSchoolId,
+            schoolOtherText: isOther ? otherTrim : null,
             lastStudyYear: formYear.trim() ? Number(formYear) : null,
             currentAddress: formAddress.trim(),
             occupation: formOccupation.trim() || null,
@@ -118,7 +124,7 @@ export default function AdminStudentsPage() {
             fullName: formName,
             mobile: formMobile,
             schoolId: isOther ? null : formSchoolId,
-            schoolOtherText: isOther ? formSchoolOther : null,
+            schoolOtherText: isOther ? otherTrim : null,
             lastStudyYear: formYear.trim() ? Number(formYear) : null,
             currentAddress: formAddress.trim() || null,
             occupation: formOccupation.trim() || null,
@@ -287,12 +293,21 @@ export default function AdminStudentsPage() {
             </div>
             <input required placeholder="First Name *" value={formName} onChange={(e) => setFormName(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
             <input required placeholder="Mobile *" value={formMobile} onChange={(e) => setFormMobile(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
-            <select required value={formSchoolId} onChange={(e) => setFormSchoolId(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm bg-white">
+            <select
+              required
+              value={formSchoolId}
+              onChange={(e) => {
+                const next = e.target.value;
+                setFormSchoolId(next);
+                if (next !== 'OTHER') setFormSchoolOther('');
+              }}
+              className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm bg-white"
+            >
               <option value="">Select School *</option>
               {schools.map((s) => <option key={s.id} value={s.id}>{s.name_gu} ({s.name_en})</option>)}
-              {modalMode === 'edit' && formSchoolId === 'OTHER' && <option value="OTHER">Other / અન્ય (legacy)</option>}
+              <option value="OTHER">Other / અન્ય</option>
             </select>
-            {modalMode === 'edit' && formSchoolId === 'OTHER' && (
+            {formSchoolId === 'OTHER' && (
               <input required placeholder="Other School Name *" value={formSchoolOther} onChange={(e) => setFormSchoolOther(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
             )}
             <textarea required rows={2} placeholder="Current Address *" value={formAddress} onChange={(e) => setFormAddress(e.target.value)} className="w-full rounded-xl border border-[#d6c5a9] px-3 py-2 text-sm" />
