@@ -261,6 +261,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   final _firstNameCtrl = TextEditingController();
   final _mobileCtrl = TextEditingController();
   final _yearCtrl = TextEditingController();
+  final _schoolOtherCtrl = TextEditingController();
   final _currentAddressCtrl = TextEditingController();
   final _occupationCtrl = TextEditingController();
 
@@ -287,6 +288,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     _firstNameCtrl.dispose();
     _mobileCtrl.dispose();
     _yearCtrl.dispose();
+    _schoolOtherCtrl.dispose();
     _currentAddressCtrl.dispose();
     _occupationCtrl.dispose();
     super.dispose();
@@ -322,13 +324,16 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
     setState(() { _busy = true; _error = null; });
     try {
+      final isOtherSchool = _selectedSchoolId == 'OTHER';
+      final schoolOtherTrim = _schoolOtherCtrl.text.trim();
       final occTrim = _occupationCtrl.text.trim();
       final data = await widget.api.post(
         '/registrations',
         {
           'fullName': _firstNameCtrl.text.trim(),
           'mobile': _mobileCtrl.text.trim(),
-          'schoolId': _selectedSchoolId,
+          'schoolId': isOtherSchool ? null : _selectedSchoolId,
+          'schoolOtherText': isOtherSchool ? schoolOtherTrim : null,
           'lastStudyYear': parsedYear,
           'currentAddress': _currentAddressCtrl.text.trim(),
           'occupation': occTrim.isEmpty ? null : occTrim,
@@ -444,12 +449,28 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                   DropdownButtonFormField<String>(
                     initialValue: _selectedSchoolId,
                     decoration: _dec(l.school, req: true),
-                    items: _schools
-                        .map((s) => DropdownMenuItem(value: s['id'].toString(), child: Text(l.isGu ? s['name_gu'].toString() : s['name_en'].toString(), overflow: TextOverflow.ellipsis)))
-                        .toList(),
-                    onChanged: (v) => setState(() => _selectedSchoolId = v),
+                    items: [
+                      ..._schools.map((s) => DropdownMenuItem(value: s['id'].toString(), child: Text(l.isGu ? s['name_gu'].toString() : s['name_en'].toString(), overflow: TextOverflow.ellipsis))),
+                      DropdownMenuItem(value: 'OTHER', child: Text(l.tr('અન્ય (Other)', 'Other / અન્ય'), overflow: TextOverflow.ellipsis)),
+                    ],
+                    onChanged: (v) => setState(() {
+                      _selectedSchoolId = v;
+                      if (v != 'OTHER') _schoolOtherCtrl.clear();
+                    }),
                     validator: (v) => v == null ? 'Required' : null,
                   ),
+                  if (_selectedSchoolId == 'OTHER') ...[
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _schoolOtherCtrl,
+                      decoration: _dec(
+                        l.tr('તમારી શાળાનું નામ', 'Enter Your School Name'),
+                        req: true,
+                        hint: l.tr('શાળા / સંસ્થાનું પૂરું નામ લખો', 'Type full school / institute name'),
+                      ),
+                      validator: (v) => (_selectedSchoolId == 'OTHER' && (v == null || v.trim().length < 2)) ? 'Required' : null,
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _yearCtrl,

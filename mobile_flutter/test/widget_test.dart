@@ -159,6 +159,23 @@ void main() {
     expect(find.byIcon(Icons.remove), findsNothing);
   });
 
+  testWidgets('RegistrationScreen shows Other school option and reveals custom name field', (WidgetTester tester) async {
+    final locale = AppLocaleController();
+    await locale.setLang(AppLang.en);
+    final api = _FakeApiClient();
+
+    await tester.pumpWidget(MaterialApp(home: RegistrationScreen(locale: locale, api: api)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Enter Your School Name *'), findsNothing);
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Other / અન્ય').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Enter Your School Name *'), findsOneWidget);
+  });
+
   testWidgets('PreRegMealSelectionScreen withholds QR on save error and allows retry', (WidgetTester tester) async {
     final locale = AppLocaleController();
     await locale.setLang(AppLang.gu);
