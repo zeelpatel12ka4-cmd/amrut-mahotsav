@@ -15,14 +15,17 @@ interface I18nCtx {
   t: Dict;
 }
 
-const Ctx = createContext<I18nCtx>({ locale: 'gu', setLocale: () => {}, t: gu });
+const Ctx = createContext<I18nCtx>({ locale: 'en', setLocale: () => {}, t: en });
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>('gu');
+  const [locale, setLocaleState] = useState<Locale>('en');
 
   useEffect(() => {
     const saved = window.localStorage.getItem('am_locale');
-    if (saved === 'en' || saved === 'gu') setLocaleState(saved);
+    if (saved === 'en' || saved === 'gu') {
+      setLocaleState(saved);
+      document.documentElement.lang = saved;
+    }
   }, []);
 
   const setLocale = (l: Locale) => {

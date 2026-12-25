@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="gu">
+    <html lang="en">
       <body>
         <I18nProvider>{children}</I18nProvider>
       </body>
