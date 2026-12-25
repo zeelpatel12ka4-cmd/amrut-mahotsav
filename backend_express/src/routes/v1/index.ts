@@ -289,6 +289,8 @@ v1Router.get('/registrations/search', requireAuth, requireRole('volunteer', 'adm
     return {
       ...r,
       checkedIn: activeAtt.length > 0,
+      day1CheckedIn: activeAtt.some((a) => a.event_date === env.EVENT_DAY_1),
+      day2CheckedIn: activeAtt.some((a) => a.event_date === env.EVENT_DAY_2),
       checkInTime: activeAtt[0]?.check_in_time ?? null,
       totalMealsAllocated: summary.reduce((s, m) => s + m.allocatedQty, 0),
       totalMealsIssued: summary.reduce((s, m) => s + m.issuedQty, 0),

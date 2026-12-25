@@ -216,12 +216,26 @@ mealsRouter.post(
     if (data?.outcome === 'not_found') throw Errors.notFound('Registration not found');
     if (data?.outcome === 'deactivated') throw Errors.forbidden('Registration is deactivated');
 
-    const refreshed = await loadRegistrationMeals(registrationUuid, req.staff!.id, req.staff!.role);
+    const [refreshed, attRes] = await Promise.all([
+      loadRegistrationMeals(registrationUuid, req.staff!.id, req.staff!.role),
+      getSupabaseAdmin()
+        .from('attendance')
+        .select('event_date, status')
+        .eq('registration_id', registrationUuid)
+        .eq('status', 'checked_in'),
+    ]);
+    const activeAtt = attRes.data ?? [];
+    const day1CheckedIn = activeAtt.some((a) => String(a.event_date) === env.EVENT_DAY_1);
+    const day2CheckedIn = activeAtt.some((a) => String(a.event_date) === env.EVENT_DAY_2) || Boolean(data?.day2_checked_in);
+
     sendSuccess(res, {
       registrationUuid,
       registrationId: data.registration_id,
       maxQtyPerMeal: data.max_qty_per_meal,
       updated: data.updated,
+      day1CheckedIn,
+      day2CheckedIn,
+      day2CheckedInNow: Boolean(data?.day2_checked_in_now),
       ...refreshed,
     });
   },
@@ -305,6 +319,8 @@ mealsRouter.post(
     const atts = ((reg.attendance as { event_date: string; status: string; check_in_time: string }[]) ?? [])
       .filter((a) => a.status === 'checked_in');
     const firstAtt = atts[0] ?? null;
+    const day1CheckedIn = atts.some((a) => a.event_date === env.EVENT_DAY_1);
+    const day2CheckedIn = atts.some((a) => a.event_date === env.EVENT_DAY_2) || Boolean(data?.day2_checked_in);
 
     sendSuccess(res, {
       registrationUuid: String(reg.id),
@@ -313,6 +329,9 @@ mealsRouter.post(
       promoted,
       checkedIn: Boolean(firstAtt),
       checkedInNow: Boolean(data?.checked_in_now),
+      day1CheckedIn,
+      day2CheckedIn,
+      day2CheckedInNow: Boolean(data?.day2_checked_in_now),
       checkInTime: firstAtt?.check_in_time ?? data?.check_in_time ?? null,
       qrPayloadUrl,
       capabilityToken: signCapabilityToken(String(reg.id)),

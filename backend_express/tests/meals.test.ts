@@ -9,6 +9,7 @@ import {
   isMealSelectionEditingAllowed,
   mapMealRpcError,
   normalizeMealConfig,
+  shouldAutoCheckInDay2,
 } from '../src/utils/meals.js';
 import {
   MealAllocationsSchema,
@@ -265,6 +266,22 @@ describe('Meal deadline, edit lock, ownership & RPC error mapping', () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buf);
     expect(wb.worksheets[0].rowCount).toBe(7); // header + 6 meals
+  });
+
+  it('auto-marks Day 2 (27 Dec) checked in when ANY 27 Dec meal has issuedQty > 0', () => {
+    expect(shouldAutoCheckInDay2([
+      { eventDate: '2026-12-26', issuedQty: 2 },
+      { eventDate: '2026-12-27', issuedQty: 0 },
+    ])).toBe(false);
+    expect(shouldAutoCheckInDay2([
+      { eventDate: '2026-12-27', issuedQty: 1 },
+    ])).toBe(true);
+    expect(shouldAutoCheckInDay2([
+      { eventDate: '2026-12-27', issuedQty: 0 },
+      { eventDate: '2026-12-27', issuedQty: 0 },
+      { eventDate: '2026-12-27', issuedQty: 3 },
+    ])).toBe(true);
+    expect(shouldAutoCheckInDay2([])).toBe(false);
   });
 });
 

@@ -31,6 +31,8 @@ interface StudentRow {
   status: string;
   duplicate_review_status: string;
   checkedIn?: boolean;
+  day1CheckedIn?: boolean;
+  day2CheckedIn?: boolean;
   checkInTime?: string | null;
   totalMealsAllocated?: number;
   totalMealsIssued?: number;
@@ -219,9 +221,23 @@ export default function AdminStudentsPage() {
                 <td className="text-xs">{r.occupation ?? '—'}</td>
                 <td className="text-xs">
                   {r.checkedIn ? (
-                    <span className="inline-block rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 font-bold whitespace-nowrap">
-                      Checked In
-                    </span>
+                    <div className="space-y-0.5">
+                      <span className="inline-block rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 font-bold whitespace-nowrap">
+                        Checked In
+                      </span>
+                      <div className="flex gap-1 pt-0.5">
+                        {r.day1CheckedIn && (
+                          <span className="inline-block rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0 text-[10px] font-bold text-emerald-800">
+                            D1 ✓
+                          </span>
+                        )}
+                        {r.day2CheckedIn && (
+                          <span className="inline-block rounded bg-blue-50 border border-blue-200 px-1.5 py-0 text-[10px] font-bold text-blue-800">
+                            D2 ✓
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   ) : (
                     <span className="inline-block rounded-full bg-gray-100 text-gray-600 px-2.5 py-0.5 font-medium whitespace-nowrap">
                       Pending

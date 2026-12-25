@@ -41,6 +41,8 @@ interface ResolvedPass {
   schoolNameEn: string;
   lastStudyYear: number | null;
   checkedIn: boolean;
+  day1CheckedIn?: boolean;
+  day2CheckedIn?: boolean;
   checkInTime?: string | null;
   mealConfig?: MealConfig;
   meals: MealStatusRow[];
@@ -246,6 +248,8 @@ export default function AdminCheckInBackupPage() {
         schoolNameEn: data.schoolNameEn,
         lastStudyYear: data.lastStudyYear,
         checkedIn: isCheckedIn,
+        day1CheckedIn: Boolean(data.day1CheckedIn),
+        day2CheckedIn: Boolean(data.day2CheckedIn),
         checkInTime: data.checkInTime ?? null,
         mealConfig: data.mealConfig ?? mealConfig,
         meals,
@@ -296,6 +300,9 @@ export default function AdminCheckInBackupPage() {
         promoted: boolean;
         checkedIn: boolean;
         checkedInNow: boolean;
+        day1CheckedIn?: boolean;
+        day2CheckedIn?: boolean;
+        day2CheckedInNow?: boolean;
         checkInTime?: string | null;
         totalMealsIssued: number;
         meals: MealStatusRow[];
@@ -319,6 +326,8 @@ export default function AdminCheckInBackupPage() {
         registrationUuid: res.registrationUuid,
         registrationId: res.registrationId,
         checkedIn: true,
+        day1CheckedIn: Boolean(res.day1CheckedIn ?? true),
+        day2CheckedIn: Boolean(res.day2CheckedIn ?? prev.day2CheckedIn),
         checkInTime: res.checkInTime ?? prev.checkInTime ?? new Date().toISOString(),
         mealConfig: res.mealConfig ?? prev.mealConfig,
         meals: refreshedMeals,
@@ -336,7 +345,7 @@ export default function AdminCheckInBackupPage() {
 
       setFeedback({
         kind: 'success',
-        text: `${res.checkedInNow ? 'Checked in' : 'Updated'} ${res.fullName} (${res.registrationId})${res.promoted ? ' • Promoted from Excel' : ''} — Total ${res.totalMealsIssued} meal pass(es) issued automatically!`,
+        text: `${res.checkedInNow ? 'Checked in' : 'Updated'} ${res.fullName} (${res.registrationId})${res.promoted ? ' • Promoted from Excel' : ''}${res.day2CheckedInNow ? ' • Day 2 (27 Dec) auto-checked in!' : res.day2CheckedIn ? ' • Day 2 (27 Dec) ✓' : ''} — Total ${res.totalMealsIssued} meal pass(es) issued automatically!`,
       });
     } catch (e) {
       setFeedback({ kind: 'error', text: e instanceof ApiError ? `${e.messageGu ?? ''} ${e.message}` : 'Save failed' });
@@ -746,6 +755,11 @@ export default function AdminCheckInBackupPage() {
                       }`}>
                         {resolved.checkedIn ? 'Checked In ✓' : 'Not Checked In'}
                       </span>
+                      {resolved.day2CheckedIn && (
+                        <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-100 text-blue-800">
+                          Day 2 (27 Dec) ✓
+                        </span>
+                      )}
                     </div>
                     <div className="text-xl font-bold text-[#3d0b16] mt-1.5">{resolved.fullName}</div>
                     <div className="text-xs text-[#6a5256]">

@@ -303,3 +303,15 @@ export function buildRegistrationMealStatus(input: {
     };
   });
 }
+
+/**
+ * Pure mirror of PostgreSQL `auto_mark_day2_checkin_from_meals`:
+ * returns true when at least one active meal on Day 2 (2026-12-27)
+ * has a positive net issued quantity.
+ */
+export function shouldAutoCheckInDay2(
+  meals: { eventDate: string; issuedQty: number }[],
+  day2Date = '2026-12-27',
+): boolean {
+  return meals.some((m) => m.eventDate === day2Date && Number(m.issuedQty) > 0);
+}
