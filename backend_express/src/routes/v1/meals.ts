@@ -29,6 +29,7 @@ import {
   isMealSelectionEditingAllowed,
   mapMealRpcError,
   normalizeMealConfig,
+  resolveRequestedMealItems,
   type MealConfig,
 } from '../../utils/meals.js';
 import { buildExportBuffer } from '../../integrations/excel/master-workbook.js';
@@ -76,7 +77,7 @@ export async function loadRegistrationMeals(
   const admin = getSupabaseAdmin();
   const [{ mealTypes, mealConfig }, selRes, allocRes, issueRes] = await Promise.all([
     loadMealCatalogAndConfig(),
-    admin.from('meal_selections').select('meal_type_id, selected').eq('registration_id', regUuid),
+    admin.from('meal_selections').select('meal_type_id, selected, requested_qty').eq('registration_id', regUuid),
     admin.from('meal_allocations').select('id, meal_type_id, allocated_qty, allocated_by, allocated_at, counter_id, updated_at').eq('registration_id', regUuid),
     admin.from('meal_issuances').select('meal_type_id, issued_qty').eq('registration_id', regUuid),
   ]);
@@ -88,7 +89,7 @@ export async function loadRegistrationMeals(
     for (const p of profs ?? []) profileNames.set(String(p.id), String(p.full_name));
   }
 
-  const selections = (selRes.data ?? []) as { meal_type_id: string; selected: boolean }[];
+  const selections = (selRes.data ?? []) as { meal_type_id: string; selected: boolean; requested_qty?: number | null }[];
   const hasExistingSelections = selections.length > 0;
   const isStaffAdmin = actorRole === 'admin' || actorRole === 'super_admin';
   const editState = isMealSelectionEditingAllowed(mealConfig, hasExistingSelections, isStaffAdmin);
@@ -103,10 +104,16 @@ export async function loadRegistrationMeals(
     profileNames,
   });
 
+  const selectedMealQuantities: Record<string, number> = {};
+  for (const m of meals) {
+    if (m.selected && m.requestedQty > 0) selectedMealQuantities[m.code] = m.requestedQty;
+  }
+
   return {
     mealConfig,
     hasExistingSelections,
     selectedMealCodes: meals.filter((m) => m.selected).map((m) => m.code),
+    selectedMealQuantities,
     mealEditsAllowed: editState.allowed,
     mealEditLockReason: editState.reason ?? null,
     meals,
@@ -162,12 +169,18 @@ mealsRouter.put(
     if (!authorized) {
       throw Errors.forbidden('Valid ownership token or staff login required to update meal selections.');
     }
-    const { selectedMealCodes, source } = req.body as { selectedMealCodes: string[]; source: string };
+    const { selectedMealCodes, mealSelections, source } = req.body as {
+      selectedMealCodes?: string[];
+      mealSelections?: { mealCode: string; quantity: number }[];
+      source: string;
+    };
     const actorRole = req.staff?.role ?? 'student_self';
+    const { mealConfig } = await loadMealCatalogAndConfig();
+    const resolved = resolveRequestedMealItems(selectedMealCodes, mealSelections, mealConfig.maxQtyPerMeal);
 
-    const { data, error } = await getSupabaseAdmin().rpc('save_meal_selections', {
+    const { data, error } = await getSupabaseAdmin().rpc('save_meal_selection_quantities', {
       p_registration_uuid: reg.id,
-      p_meal_codes: selectedMealCodes,
+      p_meal_items: resolved.items,
       p_actor_id: req.staff?.id ?? null,
       p_actor_role: actorRole,
       p_source: source,
@@ -580,7 +593,7 @@ async function loadAdminMealDataset(filters: {
       .from('event_registrations')
       .select('id, registration_id, full_name, mobile_e164, school_id, school_other_text, last_study_year, village, current_city, status, schools(name_gu, name_en)')
       .neq('status', 'deactivated'),
-    admin.from('meal_selections').select('registration_id, meal_type_id, selected').eq('selected', true),
+    admin.from('meal_selections').select('registration_id, meal_type_id, selected, requested_qty').eq('selected', true),
     admin.from('meal_allocations').select('id, registration_id, meal_type_id, allocated_qty, allocated_by, counter_id, allocated_at, updated_at'),
     admin.from('meal_issuances').select('id, registration_id, meal_type_id, meal_counter_id, issued_qty, issued_by, note, issued_at'),
     admin.from('meal_counters').select('id, code, name, meal_type_id, status'),
@@ -615,7 +628,7 @@ async function loadAdminMealDataset(filters: {
   }
 
   const allowedRegIds = new Set(regs.map((r) => String(r.id)));
-  const sels = ((selRes.data ?? []) as { registration_id: string; meal_type_id: string; selected: boolean }[])
+  const sels = ((selRes.data ?? []) as { registration_id: string; meal_type_id: string; selected: boolean; requested_qty?: number | null }[])
     .filter((s) => allowedRegIds.has(s.registration_id) && allowedMealTypeIds.has(s.meal_type_id));
   allocs = allocs.filter((a) => allowedRegIds.has(a.registration_id) && allowedMealTypeIds.has(a.meal_type_id));
   issues = issues.filter((i) => allowedRegIds.has(i.registration_id) && allowedMealTypeIds.has(i.meal_type_id));
@@ -668,11 +681,12 @@ mealsRouter.get(
     const totals = mealSummaries.reduce(
       (acc, m) => ({
         totalSelections: acc.totalSelections + m.totalAttendeesSelecting,
+        totalRequestedQty: acc.totalRequestedQty + m.totalRequestedQty,
         totalAllocatedQty: acc.totalAllocatedQty + m.totalAllocatedQty,
         totalIssuedQty: acc.totalIssuedQty + m.totalIssuedQty,
         totalRemainingQty: acc.totalRemainingQty + m.remainingAllocatedQty,
       }),
-      { totalSelections: 0, totalAllocatedQty: 0, totalIssuedQty: 0, totalRemainingQty: 0 },
+      { totalSelections: 0, totalRequestedQty: 0, totalAllocatedQty: 0, totalIssuedQty: 0, totalRemainingQty: 0 },
     );
 
     sendSuccess(res, {
@@ -845,6 +859,7 @@ mealsRouter.post(
         { key: 'nameEn', label: 'Meal (EN)' },
         { key: 'nameGu', label: 'Meal (GU)' },
         { key: 'totalAttendeesSelecting', label: 'Attendees Selecting' },
+        { key: 'totalRequestedQty', label: 'Requested Qty' },
         { key: 'totalAllocatedQty', label: 'Allocated Qty' },
         { key: 'totalIssuedQty', label: 'Issued Qty' },
         { key: 'remainingAllocatedQty', label: 'Remaining Qty' },
@@ -864,6 +879,7 @@ mealsRouter.post(
         { key: 'village', label: 'Village' },
         { key: 'event_date', label: 'Event Date' },
         { key: 'meal_name', label: 'Meal' },
+        { key: 'requested_qty', label: 'Requested Qty' },
       ];
       rows = ds.sels.map((s) => {
         const reg = ds.regById.get(s.registration_id);
@@ -874,6 +890,7 @@ mealsRouter.post(
           village: reg?.village ?? reg?.current_city ?? '',
           event_date: mt?.event_date ?? '',
           meal_name: mt?.name_en ?? '',
+          requested_qty: Number(s.requested_qty ?? 1),
         };
       });
     } else if (body.reportType === 'allocations') {

@@ -26,8 +26,8 @@ export interface CanonicalMealType {
 export const MEAL_COPY = {
   headingGu: 'અમૃતપર્વ 2026 – ભોજન પાસ પસંદગી',
   headingEn: 'Amrutparv 2026 – Meal Pass Selection',
-  instructionGu: 'આપને જે ભોજનના પાસ જોઈતા હોય તે પસંદ કરો. પસંદ કરેલા ભોજનના જરૂરી પાસ સંબંધિત કાઉન્ટર પરથી મેળવી લેવા.',
-  instructionEn: 'Select the meal passes you need. Collect the required passes for selected meals from the respective counters.',
+  instructionGu: 'આપને જે ભોજનના પાસ જોઈતા હોય તે પસંદ કરો અને કેટલા પાસ જોઈએ તેની સંખ્યા દાખલ કરો. રજિસ્ટ્રેશન ડેસ્ક પરથી પાસ મેળવી લેવા.',
+  instructionEn: 'Select the meal passes you need and choose the quantity for each. Confirm and collect your passes at the registration desk.',
 } as const;
 
 export const CANONICAL_MEAL_TYPES: CanonicalMealType[] = [
@@ -189,6 +189,7 @@ export interface MealSummaryRow {
   subtitleEn: string | null;
   subtitleGu: string | null;
   totalAttendeesSelecting: number;
+  totalRequestedQty: number;
   totalAllocatedQty: number;
   totalIssuedQty: number;
   remainingAllocatedQty: number;
@@ -196,10 +197,68 @@ export interface MealSummaryRow {
   issuancePercent: number;
 }
 
+export interface NormalizedMealItem {
+  mealCode: MealCode;
+  quantity: number;
+}
+
+/**
+ * Normalizes attendee meal preference input from either:
+ *  - new `mealSelections: [{ mealCode, quantity }]`
+ *  - legacy `selectedMealCodes: string[]` (each treated as quantity = 1)
+ * Validates every quantity is an integer within 0..maxQtyPerMeal.
+ */
+export function resolveRequestedMealItems(
+  selectedMealCodes: readonly string[] | undefined,
+  mealSelections: readonly { mealCode: string; quantity: number }[] | undefined,
+  maxQtyPerMeal = 10,
+): { items: NormalizedMealItem[]; selectedCodes: MealCode[]; quantities: Record<string, number> } {
+  const cap = Math.max(1, Math.min(100, Number(maxQtyPerMeal) || 10));
+  const map = new Map<MealCode, number>();
+
+  if (mealSelections !== undefined) {
+    for (const row of mealSelections) {
+      const code = row.mealCode as MealCode;
+      const qty = Number(row.quantity);
+      if (!MEAL_CODES.includes(code)) {
+        throw Errors.badRequest('INVALID_MEAL_CODE', `Invalid meal code: ${row.mealCode}`, 'ભોજનની પસંદગી અમાન્ય છે.');
+      }
+      if (!Number.isInteger(qty) || qty < 0 || qty > cap) {
+        throw Errors.badRequest(
+          'QUANTITY_OUT_OF_RANGE',
+          `Quantity for ${code} must be between 0 and ${cap}.`,
+          `પાસની સંખ્યા 0 થી ${cap} વચ્ચે હોવી જોઈએ.`,
+        );
+      }
+      if (qty > 0) map.set(code, qty);
+    }
+  } else {
+    for (const raw of selectedMealCodes ?? []) {
+      const code = raw as MealCode;
+      if (!MEAL_CODES.includes(code)) {
+        throw Errors.badRequest('INVALID_MEAL_CODE', `Invalid meal code: ${raw}`, 'ભોજનની પસંદગી અમાન્ય છે.');
+      }
+      map.set(code, 1);
+    }
+  }
+
+  const items = MEAL_CODES
+    .filter((c) => (map.get(c) ?? 0) > 0)
+    .map((c) => ({ mealCode: c, quantity: map.get(c)! }));
+  const quantities: Record<string, number> = {};
+  for (const it of items) quantities[it.mealCode] = it.quantity;
+
+  return {
+    items,
+    selectedCodes: items.map((i) => i.mealCode),
+    quantities,
+  };
+}
+
 export function buildMealSummaryMatrix(input: {
   mealTypes: { id: string; code: string; event_date: string; meal_slot: string; name_en: string; name_gu: string; subtitle_en: string | null; subtitle_gu: string | null; sort_order: number }[];
   allowedRegIds: Set<string>;
-  selections: { registration_id: string; meal_type_id: string; selected: boolean }[];
+  selections: { registration_id: string; meal_type_id: string; selected: boolean; requested_qty?: number | null }[];
   allocations: { registration_id: string; meal_type_id: string; allocated_qty: number }[];
   issuances: { registration_id: string; meal_type_id: string; issued_qty: number }[];
 }): MealSummaryRow[] {
@@ -207,6 +266,7 @@ export function buildMealSummaryMatrix(input: {
   return ordered.map((mt) => {
     const selectingRegs = new Set<string>();
     const touchedRegs = new Set<string>();
+    let requested = 0;
     let allocated = 0;
     let issued = 0;
 
@@ -214,6 +274,7 @@ export function buildMealSummaryMatrix(input: {
       if (s.meal_type_id === mt.id && s.selected && input.allowedRegIds.has(s.registration_id)) {
         selectingRegs.add(s.registration_id);
         touchedRegs.add(s.registration_id);
+        requested += Number(s.requested_qty ?? 1);
       }
     }
     for (const a of input.allocations) {
@@ -241,6 +302,7 @@ export function buildMealSummaryMatrix(input: {
       subtitleEn: mt.subtitle_en,
       subtitleGu: mt.subtitle_gu,
       totalAttendeesSelecting: selectingRegs.size,
+      totalRequestedQty: requested,
       totalAllocatedQty: allocated,
       totalIssuedQty: issued,
       remainingAllocatedQty: remaining,
@@ -252,7 +314,7 @@ export function buildMealSummaryMatrix(input: {
 
 export function buildRegistrationMealStatus(input: {
   mealTypes: { id: string; code: string; event_date: string; meal_slot: string; name_en: string; name_gu: string; subtitle_en: string | null; subtitle_gu: string | null; sort_order: number }[];
-  selections: { meal_type_id: string; selected: boolean }[];
+  selections: { meal_type_id: string; selected: boolean; requested_qty?: number | null }[];
   allocations: { id?: string; meal_type_id: string; allocated_qty: number; allocated_by: string | null; allocated_at: string | null; counter_id: string | null; updated_at?: string | null }[];
   issuances: { meal_type_id: string; issued_qty: number }[];
   actorId?: string | null;
@@ -260,7 +322,7 @@ export function buildRegistrationMealStatus(input: {
   profileNames?: Map<string, string>;
 }) {
   const ordered = [...input.mealTypes].sort((a, b) => a.sort_order - b.sort_order);
-  const selMap = new Map(input.selections.map((s) => [s.meal_type_id, Boolean(s.selected)]));
+  const selMap = new Map(input.selections.map((s) => [s.meal_type_id, s]));
   const allocMap = new Map(input.allocations.map((a) => [a.meal_type_id, a]));
   const issueMap = new Map<string, number>();
   for (const i of input.issuances) {
@@ -268,16 +330,18 @@ export function buildRegistrationMealStatus(input: {
   }
 
   return ordered.map((mt) => {
-    const selected = selMap.get(mt.id) ?? false;
+    const selRow = selMap.get(mt.id);
+    const selected = Boolean(selRow?.selected);
+    const requestedQty = selected ? Math.max(1, Number(selRow?.requested_qty ?? 1)) : 0;
     const alloc = allocMap.get(mt.id);
     const allocatedQty = Number(alloc?.allocated_qty ?? 0);
     const issuedQty = issueMap.get(mt.id) ?? 0;
     const remainingQty = Math.max(0, allocatedQty - issuedQty);
     const allocatedBy = alloc?.allocated_by ?? null;
     const isAdmin = input.actorRole === 'admin' || input.actorRole === 'super_admin';
-    // New unified desk policy: ALL 6 meals are editable by any active volunteer/admin.
-    // Default quantity shown before allocation: 1 if attendee selected it, 0 if not.
-    const defaultQty = allocatedQty > 0 ? allocatedQty : (selected ? 1 : 0);
+    // Default quantity shown to volunteer at check-in desk:
+    //   allocatedQty (if already processed) -> attendee's requestedQty -> 0 if unselected.
+    const defaultQty = allocatedQty > 0 ? allocatedQty : (selected ? requestedQty : 0);
 
     return {
       mealTypeId: mt.id,
@@ -289,6 +353,7 @@ export function buildRegistrationMealStatus(input: {
       subtitleEn: mt.subtitle_en,
       subtitleGu: mt.subtitle_gu,
       selected,
+      requestedQty,
       defaultQty,
       allocatedQty,
       issuedQty,

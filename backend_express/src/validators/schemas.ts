@@ -33,6 +33,20 @@ export const MealCodeListSchema = z
     message: 'Duplicate meal codes are not allowed',
   });
 
+export const MealSelectionItemSchema = z
+  .object({
+    mealCode: MealCodeSchema,
+    quantity: z.coerce.number().int().min(0).max(100),
+  })
+  .strict();
+
+export const MealSelectionItemListSchema = z
+  .array(MealSelectionItemSchema)
+  .max(MEAL_CODES.length)
+  .refine((arr) => new Set(arr.map((i) => i.mealCode)).size === arr.length, {
+    message: 'Duplicate meal codes are not allowed',
+  });
+
 export const RegistrationInputSchema = z
   .object({
     fullName: z.string().trim().min(1, 'First name is required').max(150),
@@ -49,6 +63,7 @@ export const RegistrationInputSchema = z
       .optional()
       .transform((v) => (v === '' || v === undefined ? null : v)),
     selectedMealCodes: MealCodeListSchema.optional().default([]),
+    mealSelections: MealSelectionItemListSchema.optional(),
 
     // Retained optional legacy fields for backward API compatibility (hidden in new registration UI)
     village: z
@@ -232,13 +247,17 @@ export const QuickCheckInConfirmSchema = z.object({
   overrideSchoolId: z.string().uuid().optional().nullable(),
   overrideYear: z.coerce.number().int().min(1930).max(2026).optional().nullable(),
   selectedMealCodes: MealCodeListSchema.optional(),
+  mealSelections: MealSelectionItemListSchema.optional(),
   mealSelectionsSubmitted: z.boolean().optional().default(false),
 }).strict();
 
 export const MealSelectionsUpdateSchema = z.object({
-  selectedMealCodes: MealCodeListSchema,
+  selectedMealCodes: MealCodeListSchema.optional(),
+  mealSelections: MealSelectionItemListSchema.optional(),
   source: z.enum(['web', 'flutter', 'admin']).optional().default('web'),
-}).strict();
+}).strict().refine((d) => Boolean(d.mealSelections !== undefined || d.selectedMealCodes !== undefined), {
+  message: 'Provide mealSelections or selectedMealCodes',
+});
 
 export const MealAllocationsSchema = z.object({
   registrationUuid: z.string().uuid(),

@@ -2,7 +2,7 @@ import { env } from '../config/env.js';
 import { getSupabaseAdmin } from '../config/supabase.js';
 import { normalizePhone, maskPhone, isValidRegistrationPhone } from '../utils/phone.js';
 import { normalizeNameForMatch, trimCollapseSpaces } from '../utils/normalize.js';
-import { mapMealRpcError } from '../utils/meals.js';
+import { mapMealRpcError, normalizeMealConfig, resolveRequestedMealItems } from '../utils/meals.js';
 import {
   deriveOverallDuplicateStatus,
   mergeAndScoreCandidates,
@@ -75,17 +75,19 @@ export async function createRegistration(
   if (opts.idempotencyKey && opts.idempotencyKey.trim()) {
     const { data: existingIdem } = await admin
       .from('event_registrations')
-      .select('id, registration_id, status, duplicate_review_status, mobile_verified, village, current_address, occupation, qr_tokens(status, token_encrypted), meal_selections(selected, meal_types(code, sort_order))')
+      .select('id, registration_id, status, duplicate_review_status, mobile_verified, village, current_address, occupation, qr_tokens(status, token_encrypted), meal_selections(selected, requested_qty, meal_types(code, sort_order))')
       .eq('idempotency_key', opts.idempotencyKey.trim())
       .maybeSingle();
     if (existingIdem) {
       const activeQr = ((existingIdem.qr_tokens as { status: string; token_encrypted: string | null }[]) ?? [])
         .find((q) => q.status === 'active');
       const qrToken = activeQr?.token_encrypted ? decryptQrToken(activeQr.token_encrypted) : '';
-      const selRows = ((existingIdem.meal_selections as { selected: boolean; meal_types?: { code?: string; sort_order?: number } | null }[]) ?? [])
+      const rawSelRows = ((existingIdem.meal_selections as { selected: boolean; requested_qty?: number | null; meal_types?: { code?: string; sort_order?: number } | null }[]) ?? [])
         .filter((s) => s.selected && s.meal_types?.code)
-        .sort((a, b) => (a.meal_types?.sort_order ?? 0) - (b.meal_types?.sort_order ?? 0))
-        .map((s) => String(s.meal_types!.code));
+        .sort((a, b) => (a.meal_types?.sort_order ?? 0) - (b.meal_types?.sort_order ?? 0));
+      const selRows = rawSelRows.map((s) => String(s.meal_types!.code));
+      const selQtys: Record<string, number> = {};
+      for (const s of rawSelRows) selQtys[String(s.meal_types!.code)] = Math.max(1, Number(s.requested_qty ?? 1));
       return {
         id: String(existingIdem.id),
         registrationId: String(existingIdem.registration_id),
@@ -97,6 +99,7 @@ export async function createRegistration(
         currentAddress: (existingIdem.current_address as string | null) ?? null,
         occupation: (existingIdem.occupation as string | null) ?? null,
         selectedMealCodes: selRows,
+        selectedMealQuantities: selQtys,
         qrPayloadUrl: qrToken ? buildQrVerificationUrl(qrToken) : '',
         capabilityToken: signCapabilityToken(String(existingIdem.id)),
         duplicateWarnings: 0,
@@ -104,8 +107,17 @@ export async function createRegistration(
     }
   }
 
-  const { data: settingsRow } = await admin.from('system_settings').select('value').eq('key', 'event_config').single();
+  const [{ data: settingsRow }, { data: mealCfgRow }] = await Promise.all([
+    admin.from('system_settings').select('value').eq('key', 'event_config').single(),
+    admin.from('system_settings').select('value').eq('key', 'meal_config').maybeSingle(),
+  ]);
   const cfg = (settingsRow?.value as Record<string, unknown> | undefined) ?? {};
+  const mealCfg = normalizeMealConfig(mealCfgRow?.value);
+  const requestedMeals = resolveRequestedMealItems(
+    input.selectedMealCodes,
+    input.mealSelections,
+    mealCfg.maxQtyPerMeal,
+  );
   const isSelf = !opts.staff;
   if (isSelf && cfg.selfRegistrationOpen === false) {
     throw Errors.badRequest('REGISTRATION_CLOSED', 'Public self-registration is currently closed', 'જાહેર નોંધણી હાલ બંધ છે.');
@@ -294,7 +306,7 @@ export async function createRegistration(
     status: s.status,
   }));
 
-  const { data: rpcRes, error } = await admin.rpc('create_registration_with_meals', {
+  const { data: rpcRes, error } = await admin.rpc('create_registration_with_meal_qtys', {
     p_full_name: fullNameClean,
     p_full_name_norm: fullNameNorm,
     p_mobile_raw: phone.raw,
@@ -330,10 +342,10 @@ export async function createRegistration(
       ? 'possible_match'
       : overallDupStatus,
     p_initial_status: 'confirmed',
-    p_meal_codes: input.selectedMealCodes ?? [],
+    p_meal_items: requestedMeals.items,
   });
   if (error) {
-    if (error.message && /MEAL|SELECTION_DEADLINE|SELECTION_EDITS/.test(error.message)) {
+    if (error.message && /MEAL|SELECTION_DEADLINE|SELECTION_EDITS|QUANTITY/.test(error.message)) {
       throw mapMealRpcError(error);
     }
     throw error;
@@ -365,7 +377,10 @@ export async function createRegistration(
     village: villageClean,
     currentAddress: currentAddressClean,
     occupation: occupationClean,
-    selectedMealCodes: Array.isArray(rpcRes.selected_codes) ? (rpcRes.selected_codes as string[]) : [],
+    selectedMealCodes: Array.isArray(rpcRes.selected_codes) ? (rpcRes.selected_codes as string[]) : requestedMeals.selectedCodes,
+    selectedMealQuantities: (rpcRes.selected_quantities && typeof rpcRes.selected_quantities === 'object')
+      ? (rpcRes.selected_quantities as Record<string, number>)
+      : requestedMeals.quantities,
     qrPayloadUrl: buildQrVerificationUrl(returnedQr),
     capabilityToken,
     duplicateWarnings: scored.filter((s) => s.kind === 'event_registration').length,

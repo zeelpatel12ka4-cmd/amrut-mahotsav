@@ -15,6 +15,7 @@ import {
 } from '../src/utils/qr-crypto.js';
 import { sanitizeSpreadsheetCell, csvEscape } from '../src/utils/formula-safe.js';
 import { RegistrationInputSchema } from '../src/validators/schemas.js';
+import { CANONICAL_MEAL_TYPES, buildRegistrationMealStatus, resolveRequestedMealItems } from '../src/utils/meals.js';
 import { buildMasterWorkbookBuffer } from '../src/integrations/excel/master-workbook.js';
 import { createApp } from '../src/app.js';
 
@@ -162,5 +163,46 @@ describe('Express 5 REST API contract', () => {
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
     expect(res.body.error.messageGu).toBeTruthy();
+  });
+});
+
+describe('Attendee requested meal pass quantities', () => {
+  it('normalizes mealSelections quantities and supports legacy selectedMealCodes fallback', () => {
+    const res = resolveRequestedMealItems(undefined, [
+      { mealCode: 'd1_breakfast', quantity: 3 },
+      { mealCode: 'd2_dinner', quantity: 0 },
+      { mealCode: 'd2_lunch', quantity: 2 },
+    ], 10);
+    expect(res.selectedCodes).toEqual(['d1_breakfast', 'd2_lunch']);
+    expect(res.quantities).toEqual({ d1_breakfast: 3, d2_lunch: 2 });
+
+    const legacy = resolveRequestedMealItems(['d1_lunch', 'd2_dinner'], undefined, 10);
+    expect(legacy.quantities).toEqual({ d1_lunch: 1, d2_dinner: 1 });
+
+    expect(() =>
+      resolveRequestedMealItems(undefined, [{ mealCode: 'd1_lunch', quantity: 11 }], 10),
+    ).toThrow(/between 0 and 10/);
+  });
+
+  it('pre-fills volunteer defaultQty from attendee requestedQty until allocated', () => {
+    const mts = CANONICAL_MEAL_TYPES.map((m, i) => ({ ...m, id: `mt-${i}` }));
+    const status = buildRegistrationMealStatus({
+      mealTypes: mts,
+      selections: [
+        { meal_type_id: 'mt-0', selected: true, requested_qty: 4 },
+        { meal_type_id: 'mt-1', selected: true, requested_qty: 2 },
+      ],
+      allocations: [
+        { meal_type_id: 'mt-1', allocated_qty: 3, allocated_by: null, allocated_at: null, counter_id: null },
+      ],
+      issuances: [],
+      actorRole: 'volunteer',
+    });
+    expect(status[0].requestedQty).toBe(4);
+    expect(status[0].defaultQty).toBe(4);
+    expect(status[1].requestedQty).toBe(2);
+    expect(status[1].defaultQty).toBe(3); // already allocated overrides requested
+    expect(status[2].requestedQty).toBe(0);
+    expect(status[2].defaultQty).toBe(0);
   });
 });

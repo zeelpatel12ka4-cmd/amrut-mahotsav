@@ -24,7 +24,7 @@ import { buildSchoolWiseSummary, resolveCustomExportColumns } from '../../utils/
 import { renderIdCardsPdf } from '../../integrations/pdf/pdf-renderer.js';
 import type { CardLayoutConfig } from '../../integrations/pdf/id-card-template.js';
 import { reconcileAndCompletePending } from '../../workers/sync-worker.js';
-import { CANONICAL_MEAL_TYPES, DEFAULT_MEAL_CONFIG, MEAL_COPY, isMealSelectionEditingAllowed, mapMealRpcError } from '../../utils/meals.js';
+import { CANONICAL_MEAL_TYPES, DEFAULT_MEAL_CONFIG, MEAL_COPY, isMealSelectionEditingAllowed, mapMealRpcError, resolveRequestedMealItems } from '../../utils/meals.js';
 import { loadMealCatalogAndConfig, loadRegistrationMeals, mealsRouter } from './meals.js';
 import { sheetsSyncRouter } from './sheets-sync.js';
 import {
@@ -248,16 +248,19 @@ v1Router.get('/registrations/search', requireAuth, requireRole('volunteer', 'adm
   if (error) throw error;
 
   const regIds = (data ?? []).map((r) => String(r.id));
-  const mealsByReg = new Map<string, { code: string; eventDate: string; mealSlot: string; nameEn: string; selected: boolean; allocatedQty: number; issuedQty: number }[]>();
+  const mealsByReg = new Map<string, { code: string; eventDate: string; mealSlot: string; nameEn: string; selected: boolean; requestedQty: number; allocatedQty: number; issuedQty: number }[]>();
   if (regIds.length > 0) {
     const [mtRes, selRes, allocRes, issueRes] = await Promise.all([
       admin.from('meal_types').select('id, code, event_date, meal_slot, name_en, sort_order').eq('is_active', true).order('sort_order', { ascending: true }),
-      admin.from('meal_selections').select('registration_id, meal_type_id, selected').in('registration_id', regIds).eq('selected', true),
+      admin.from('meal_selections').select('registration_id, meal_type_id, selected, requested_qty').in('registration_id', regIds).eq('selected', true),
       admin.from('meal_allocations').select('registration_id, meal_type_id, allocated_qty').in('registration_id', regIds),
       admin.from('meal_issuances').select('registration_id, meal_type_id, issued_qty').in('registration_id', regIds),
     ]);
     const mealTypes = (mtRes.data ?? []) as { id: string; code: string; event_date: string; meal_slot: string; name_en: string; sort_order: number }[];
-    const selSet = new Set((selRes.data ?? []).map((s) => `${String(s.registration_id)}|${String(s.meal_type_id)}`));
+    const selQtyMap = new Map<string, number>();
+    for (const s of selRes.data ?? []) {
+      selQtyMap.set(`${String(s.registration_id)}|${String(s.meal_type_id)}`, Math.max(1, Number((s as { requested_qty?: number | null }).requested_qty ?? 1)));
+    }
     const allocMap = new Map<string, number>();
     for (const a of allocRes.data ?? []) allocMap.set(`${String(a.registration_id)}|${String(a.meal_type_id)}`, Number(a.allocated_qty ?? 0));
     const issueMap = new Map<string, number>();
@@ -268,12 +271,14 @@ v1Router.get('/registrations/search', requireAuth, requireRole('volunteer', 'adm
     for (const rid of regIds) {
       mealsByReg.set(rid, mealTypes.map((mt) => {
         const k = `${rid}|${mt.id}`;
+        const reqQty = selQtyMap.get(k) ?? 0;
         return {
           code: mt.code,
           eventDate: mt.event_date,
           mealSlot: mt.meal_slot,
           nameEn: mt.name_en,
-          selected: selSet.has(k),
+          selected: selQtyMap.has(k),
+          requestedQty: reqQty,
           allocatedQty: allocMap.get(k) ?? 0,
           issuedQty: issueMap.get(k) ?? 0,
         };
@@ -1100,25 +1105,30 @@ v1Router.post(
 
     const regIds = (regs ?? []).map((r) => String(r.id));
     const selByReg = new Map<string, string[]>();
+    const selQtyByReg = new Map<string, Record<string, number>>();
     const hasSelSet = new Set<string>();
     if (regIds.length > 0) {
       const { data: selRows } = await admin
         .from('meal_selections')
-        .select('registration_id, selected, meal_types(code, sort_order)')
+        .select('registration_id, selected, requested_qty, meal_types(code, sort_order)')
         .in('registration_id', regIds);
-      const temp = new Map<string, { code: string; sort: number }[]>();
+      const temp = new Map<string, { code: string; qty: number; sort: number }[]>();
       for (const s of selRows ?? []) {
         const rid = String(s.registration_id);
         hasSelSet.add(rid);
         const mt = s.meal_types as { code?: string; sort_order?: number } | null;
         if (s.selected && mt?.code) {
           const arr = temp.get(rid) ?? [];
-          arr.push({ code: String(mt.code), sort: Number(mt.sort_order ?? 0) });
+          arr.push({ code: String(mt.code), qty: Math.max(1, Number((s as { requested_qty?: number | null }).requested_qty ?? 1)), sort: Number(mt.sort_order ?? 0) });
           temp.set(rid, arr);
         }
       }
       for (const [rid, arr] of temp) {
-        selByReg.set(rid, arr.sort((a, b) => a.sort - b.sort).map((x) => x.code));
+        const sorted = arr.sort((a, b) => a.sort - b.sort);
+        selByReg.set(rid, sorted.map((x) => x.code));
+        const qmap: Record<string, number> = {};
+        for (const x of sorted) qmap[x.code] = x.qty;
+        selQtyByReg.set(rid, qmap);
       }
     }
     const isStaffAdmin = req.staff?.role === 'admin' || req.staff?.role === 'super_admin';
@@ -1156,6 +1166,7 @@ v1Router.post(
           checkedInTime: todayAtt?.check_in_time ?? null,
           hasMealSelections,
           selectedMealCodes: selByReg.get(rid) ?? [],
+          selectedMealQuantities: selQtyByReg.get(rid) ?? {},
           mealEditsAllowed: editCheck.allowed,
           mealEditLockReason: editCheck.reason ?? null,
         };
@@ -1182,6 +1193,7 @@ v1Router.post(
             checkedInTime: null,
             hasMealSelections: false,
             selectedMealCodes: [] as string[],
+            selectedMealQuantities: {} as Record<string, number>,
             mealEditsAllowed: editCheck.allowed,
             mealEditLockReason: editCheck.reason ?? null,
           };
@@ -1208,7 +1220,7 @@ v1Router.post(
   async (req, res) => {
     const cfg = await assertQuickCheckInAllowed(req.staff);
     const admin = getSupabaseAdmin();
-    const { kind, id, mode, eventDate, overrideSchoolId, overrideYear, selectedMealCodes, mealSelectionsSubmitted } = req.body as {
+    const { kind, id, mode, eventDate, overrideSchoolId, overrideYear, selectedMealCodes, mealSelections, mealSelectionsSubmitted } = req.body as {
       kind: 'registered' | 'preregistered';
       id: string;
       mode: 'pass_only' | 'check_in';
@@ -1216,6 +1228,7 @@ v1Router.post(
       overrideSchoolId?: string | null;
       overrideYear?: number | null;
       selectedMealCodes?: string[];
+      mealSelections?: { mealCode: string; quantity: number }[];
       mealSelectionsSubmitted?: boolean;
     };
     const activeDate = resolveEventDate(env.EVENT_DAY_1, env.EVENT_DAY_2, eventDate);
@@ -1235,16 +1248,19 @@ v1Router.post(
     let qrUrl = '';
     let attendanceMarked = false;
     let savedMealCodes: string[] = [];
+    let savedMealQuantities: Record<string, number> = {};
 
     if (!shouldMarkAttendance) {
-      // Public self-service flow: atomically promote (preserving existing ID/QR) + save meals BEFORE returning QR!
+      // Public self-service flow: atomically promote (preserving existing ID/QR) + save meals WITH qty BEFORE returning QR!
       // Attendance stays PENDING until a volunteer scans the QR or clicks Check In!
+      const { mealConfig } = await loadMealCatalogAndConfig();
+      const normalizedMeals = resolveRequestedMealItems(selectedMealCodes, mealSelections, mealConfig.maxQtyPerMeal);
       if (kind === 'preregistered') {
         const opaqueToken = generateOpaqueQrToken();
         const prefix = String(cfg.registrationPrefix ?? env.REGISTRATION_ID_PREFIX);
-        const { data: rpcRes, error } = await admin.rpc('promote_alumni_with_meals', {
+        const { data: rpcRes, error } = await admin.rpc('promote_alumni_with_meal_qtys', {
           p_alumni_id: id,
-          p_meal_codes: selectedMealCodes ?? [],
+          p_meal_items: normalizedMeals.items,
           p_token_hash: hashQrToken(opaqueToken),
           p_token_encrypted: encryptQrToken(opaqueToken),
           p_prefix: prefix,
@@ -1261,7 +1277,10 @@ v1Router.post(
         regUuid = String(rpcRes.id);
         regCode = String(rpcRes.registration_id);
         promoted = Boolean(rpcRes.promoted);
-        savedMealCodes = Array.isArray(rpcRes.selected_codes) ? (rpcRes.selected_codes as string[]) : [];
+        savedMealCodes = Array.isArray(rpcRes.selected_codes) ? (rpcRes.selected_codes as string[]) : normalizedMeals.selectedCodes;
+        savedMealQuantities = (rpcRes.selected_quantities && typeof rpcRes.selected_quantities === 'object')
+          ? (rpcRes.selected_quantities as Record<string, number>)
+          : normalizedMeals.quantities;
         if (promoted) qrUrl = buildQrVerificationUrl(opaqueToken);
       } else {
         const existingReg = await getRegistrationByIdOrCode(id);
@@ -1270,10 +1289,10 @@ v1Router.post(
         }
         regCode = String(existingReg.registration_id);
 
-        if (mealSelectionsSubmitted || selectedMealCodes !== undefined) {
-          const { data: mealRes, error: mealErr } = await admin.rpc('save_meal_selections', {
+        if (mealSelectionsSubmitted || selectedMealCodes !== undefined || mealSelections !== undefined) {
+          const { data: mealRes, error: mealErr } = await admin.rpc('save_meal_selection_quantities', {
             p_registration_uuid: existingReg.id,
-            p_meal_codes: selectedMealCodes ?? [],
+            p_meal_items: normalizedMeals.items,
             p_actor_id: req.staff?.id ?? null,
             p_actor_role: actorRole,
             p_source: 'quick_checkin_pass',
@@ -1282,7 +1301,10 @@ v1Router.post(
           });
           if (mealErr) throw mapMealRpcError(mealErr);
           if (mealRes?.outcome === 'deactivated') throw Errors.forbidden('Registration is deactivated');
-          savedMealCodes = Array.isArray(mealRes?.selected_codes) ? (mealRes.selected_codes as string[]) : [];
+          savedMealCodes = Array.isArray(mealRes?.selected_codes) ? (mealRes.selected_codes as string[]) : normalizedMeals.selectedCodes;
+          savedMealQuantities = (mealRes?.selected_quantities && typeof mealRes.selected_quantities === 'object')
+            ? (mealRes.selected_quantities as Record<string, number>)
+            : normalizedMeals.quantities;
         }
       }
     } else if (kind === 'preregistered') {
@@ -1360,9 +1382,10 @@ v1Router.post(
 
     // Lazy import to avoid circularity
     const { signCapabilityToken } = await import('../../utils/qr-crypto.js');
-    if (savedMealCodes.length === 0 && !mealSelectionsSubmitted && selectedMealCodes === undefined) {
+    if (savedMealCodes.length === 0 && !mealSelectionsSubmitted && selectedMealCodes === undefined && mealSelections === undefined) {
       const mealState = await loadRegistrationMeals(regUuid, req.staff?.id, req.staff?.role).catch(() => null);
       savedMealCodes = mealState?.selectedMealCodes ?? [];
+      savedMealQuantities = mealState?.selectedMealQuantities ?? {};
     }
     sendSuccess(res, {
       id: regUuid,
@@ -1376,6 +1399,7 @@ v1Router.post(
       day1CheckedIn,
       day2CheckedIn,
       selectedMealCodes: savedMealCodes,
+      selectedMealQuantities: savedMealQuantities,
       qrPayloadUrl: qrUrl,
       capabilityToken: signCapabilityToken(regUuid),
     }, shouldMarkAttendance ? 201 : 200);
