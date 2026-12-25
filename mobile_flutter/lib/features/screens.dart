@@ -242,12 +242,14 @@ class RegistrationScreen extends StatefulWidget {
   final AppLocaleController locale;
   final ApiClient api;
   final bool isVolunteerMode;
+  final String? initialMobile;
 
   const RegistrationScreen({
     super.key,
     required this.locale,
     required this.api,
     this.isVolunteerMode = false,
+    this.initialMobile,
   });
 
   @override
@@ -274,6 +276,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialMobile != null && widget.initialMobile!.trim().isNotEmpty) {
+      _mobileCtrl.text = widget.initialMobile!.trim();
+    }
     _loadConfig();
   }
 
@@ -732,6 +737,28 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
         _matches = list;
         _searched = true;
       });
+      if (list.isEmpty && !widget.isVolunteerMode && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              widget.locale.tr(
+                'આ નંબર નોંધાયેલ નથી — નવી નોંધણી પેજ ખુલી રહ્યું છે...',
+                'Not registered yet — opening registration form...',
+              ),
+            ),
+          ),
+        );
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => RegistrationScreen(
+              locale: widget.locale,
+              api: widget.api,
+              initialMobile: mob,
+            ),
+          ),
+        );
+      }
     } on ApiFailure catch (e) {
       if (mounted) {
         setState(() {
@@ -792,7 +819,7 @@ class _QuickMobileCheckInScreenState extends State<QuickMobileCheckInScreen> {
         title: Text(
           widget.isVolunteerMode
               ? l.tr('સ્વયંસેવક ચેક-ઇન (મોબાઇલ)', 'Volunteer Mobile Check-in')
-              : l.tr('પૂર્વ-નોંધાયેલ ચેક-ઇન', 'Pre-registered Check In'),
+              : l.tr('નોંધાયેલ છો? / QR પાસ', 'Registered? / Get QR Pass'),
         ),
       ),
       body: Column(

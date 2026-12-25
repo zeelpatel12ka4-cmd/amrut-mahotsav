@@ -120,8 +120,8 @@ void main() {
     await tester.tap(find.text('English'));
     await tester.pumpAndSettle();
     expect(find.text('Amrut Mahotsav 2026'), findsOneWidget);
-    expect(find.text('Get QR Pass by Mobile'), findsOneWidget);
-    expect(find.text('Student Registration'), findsOneWidget);
+    expect(find.text('Registered? / Get QR Pass'), findsOneWidget);
+    expect(find.text('Student Registration'), findsNothing);
   });
 
   testWidgets('Updated RegistrationScreen renders Current Address (req), Occupation (opt), NO Village + 6 meal checkboxes', (WidgetTester tester) async {

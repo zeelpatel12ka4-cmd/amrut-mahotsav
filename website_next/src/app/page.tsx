@@ -6,7 +6,8 @@ import { useI18n } from '@/i18n/context';
 import { LangToggle } from '@/components/LangToggle';
 
 export default function HomePage() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const isGu = locale === 'gu';
   return (
     <main className="min-h-screen flex flex-col">
       <header className="heritage-gradient text-[#fff8ed]">
@@ -39,14 +40,7 @@ export default function HomePage() {
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 text-white px-7 py-3.5 text-base font-bold shadow-lg hover:bg-emerald-700 transition"
             >
               <CheckCircle2 className="w-5 h-5" />
-              Pre-registered? Get QR Pass
-            </Link>
-            <Link
-              href="/register"
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#e7c268] text-[#3d0b16] px-7 py-3.5 text-base font-bold shadow-lg hover:bg-[#f0d07e] transition"
-            >
-              <UserPlus className="w-5 h-5" />
-              {t.ctaRegister}
+              {isGu ? 'નોંધાયેલ છો? / QR પાસ મેળવો' : 'Registered? / Get QR Pass'}
             </Link>
             <Link
               href="/admin"

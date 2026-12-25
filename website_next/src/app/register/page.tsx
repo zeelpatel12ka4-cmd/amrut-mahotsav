@@ -50,6 +50,9 @@ export default function RegisterPage() {
 
   useEffect(() => {
     apiRequest<PublicConfig>('/config/public').then(setConfig).catch(() => undefined);
+    const params = new URLSearchParams(window.location.search);
+    const prefill = params.get('mobile')?.trim();
+    if (prefill) setMobile(prefill);
   }, []);
 
   const mealTypes = config?.mealTypes && config.mealTypes.length > 0 ? config.mealTypes : FALLBACK_MEAL_TYPES;

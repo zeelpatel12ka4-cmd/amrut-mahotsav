@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import QRCode from 'qrcode';
 import {
   CheckCircle2,
@@ -88,6 +89,7 @@ interface ConfirmedPass {
  * 6. After save succeeds, show QR Pass + ID Card PDF (attendance remains PENDING until volunteer scans).
  */
 export default function QuickAttendPage() {
+  const router = useRouter();
   const { locale } = useI18n();
   const isGu = locale === 'gu';
 
@@ -150,6 +152,12 @@ export default function QuickAttendPage() {
       if (data.mealTypes?.length) setMealTypes(data.mealTypes);
       if (data.mealCopy) setMealCopy(data.mealCopy);
       setSearched(true);
+      if (data.matches.length === 0) {
+        // Not registered or pre-registered -> automatically open Registration with mobile pre-filled!
+        setTimeout(() => {
+          router.push(`/register?mobile=${encodeURIComponent(cleaned)}`);
+        }, 650);
+      }
     } catch (err) {
       setMatches([]);
       setSearched(true);
@@ -248,12 +256,12 @@ export default function QuickAttendPage() {
             {isGu ? '૨૬ અને ૨૭ ડિસેમ્બર ૨૦૨૬' : '26 & 27 December 2026'}
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold">
-            {isGu ? 'પૂર્વ-નોંધાયેલ ચેક-ઇન અને ભોજન પાસ' : 'Pre-registered Check In & Meal Pass'}
+            {isGu ? 'નોંધાયેલ છો? / QR પાસ મેળવો' : 'Registered? / Get QR Pass'}
           </h1>
           <p className="mt-2 text-sm text-[#f6ebd1]">
             {isGu
-              ? 'મોબાઇલ નંબર દાખલ કરી તમારું નામ પસંદ કરો, ભોજન પાસ પસંદ કરો અને QR પાસ મેળવો. સ્વયંસેવક QR સ્કેન કરશે ત્યારે હાજરી નોંધાશે.'
-              : 'Enter your mobile number, choose your name, select your meal preferences, then get your official QR pass. Attendance is marked when a volunteer scans your QR code.'}
+              ? 'પહેલા તમારો મોબાઇલ નંબર દાખલ કરી ચકાસો. નોંધાયેલ હશો તો ભોજન પસંદ કરી QR પાસ મળશે; ન હોવ તો નવી નોંધણીનું પેજ આપમેળે ખુલશે.'
+              : 'First check your mobile number. If registered or pre-registered, select your name & meals to get your QR pass; otherwise the registration form opens automatically.'}
           </p>
         </div>
       </header>
@@ -488,23 +496,23 @@ export default function QuickAttendPage() {
             </form>
 
             {searched && matches.length === 0 && !error && (
-              <div className="bg-white rounded-2xl border border-[#eadbc1] p-6 text-center space-y-3 shadow-sm">
+              <div className="bg-white rounded-2xl border border-[#dfb85d] p-6 text-center space-y-3 shadow-sm">
                 <p className="font-bold text-[#3d0b16]">
                   {isGu
-                    ? 'આ મોબાઇલ નંબર સાથે કોઈ પૂર્વ-નોંધાયેલ નામ મળ્યું નથી.'
-                    : 'No pre-registered record found for this mobile number.'}
+                    ? 'આ મોબાઇલ નંબર નોંધાયેલ નથી — નોંધણી પેજ ખુલી રહ્યું છે...'
+                    : 'This number is not registered yet — opening registration page...'}
                 </p>
                 <p className="text-xs text-[#6a5256]">
                   {isGu
-                    ? 'ચિંતા કરશો નહીં — તમે માત્ર ૧ મિનિટમાં નવી નોંધણી કરી શકો છો.'
-                    : 'No worries — you can create a new registration in under a minute.'}
+                    ? 'જો પેજ આપમેળે ન ખુલે તો નીચેના બટન પર ક્લિક કરો.'
+                    : 'If it does not open automatically, click the button below.'}
                 </p>
                 <Link
-                  href="/register"
+                  href={`/register?mobile=${encodeURIComponent(mobile.trim())}`}
                   className="inline-flex items-center gap-2 rounded-xl bg-[#e7c268] text-[#3d0b16] px-5 py-2.5 text-sm font-bold hover:bg-[#f0d07e]"
                 >
                   <UserPlus className="w-4 h-4" />
-                  {isGu ? 'નવી નોંધણી કરો' : 'Create New Registration'}
+                  {isGu ? 'નવી નોંધણી કરો' : 'Open Registration Form'}
                 </Link>
               </div>
             )}
