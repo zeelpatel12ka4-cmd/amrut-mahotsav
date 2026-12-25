@@ -25,6 +25,7 @@ interface RegResult {
   currentAddress?: string;
   occupation?: string | null;
   selectedMealCodes?: string[];
+  selectedMealQuantities?: Record<string, number>;
 }
 
 export default function RegisterPage() {
@@ -41,6 +42,7 @@ export default function RegisterPage() {
   const [currentAddress, setCurrentAddress] = useState('');
   const [occupation, setOccupation] = useState('');
   const [selectedMealCodes, setSelectedMealCodes] = useState<string[]>([]);
+  const [mealQuantities, setMealQuantities] = useState<Record<string, number>>({});
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -115,6 +117,10 @@ export default function RegisterPage() {
           currentAddress: addressTrim,
           occupation: occupationTrim || null,
           selectedMealCodes,
+          mealSelections: selectedMealCodes.map((code) => ({
+            mealCode: code,
+            quantity: Math.max(1, mealQuantities[code] ?? 1),
+          })),
           channel: 'web',
           confirmDistinctFromDuplicate: confirmDistinct,
         }),
@@ -154,6 +160,7 @@ export default function RegisterPage() {
   if (result) {
     const pdfHref = `${API_BASE}/registrations/${encodeURIComponent(result.id)}/id-card.pdf?token=${encodeURIComponent(result.capabilityToken)}`;
     const savedCodes = result.selectedMealCodes ?? selectedMealCodes;
+    const savedQtys = result.selectedMealQuantities ?? mealQuantities;
     const savedMeals = mealTypes.filter((m) => savedCodes.includes(m.code));
 
     return (
@@ -195,6 +202,7 @@ export default function RegisterPage() {
                   {savedMeals.map((m) => (
                     <li key={m.code}>
                       {m.event_date === '2026-12-26' ? (isGu ? '26 ડિસે.' : '26 Dec') : (isGu ? '27 ડિસે.' : '27 Dec')} — {isGu ? m.name_gu : m.name_en}
+                      <span className="ml-1 font-bold text-[#6b1426]">× {Math.max(1, savedQtys[m.code] ?? 1)}</span>
                     </li>
                   ))}
                 </ul>
@@ -395,13 +403,16 @@ export default function RegisterPage() {
             </label>
           </div>
 
-          {/* Six Meal Pass Checkboxes (NO quantity fields!) */}
+          {/* Six Meal Pass Checkboxes with per-meal quantity */}
           <MealSelectionGrid
             locale={locale}
             mealTypes={mealTypes}
             mealCopy={config?.mealCopy}
             selectedCodes={selectedMealCodes}
             onChange={setSelectedMealCodes}
+            quantities={mealQuantities}
+            onQuantitiesChange={setMealQuantities}
+            maxQty={config?.mealConfig?.maxQtyPerMeal ?? 10}
           />
 
           <button

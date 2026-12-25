@@ -12,6 +12,7 @@ interface MealSummaryItem {
   nameEn: string;
   nameGu: string;
   totalAttendeesSelecting: number;
+  totalRequestedQty?: number;
   totalAllocatedQty: number;
   totalIssuedQty: number;
   remainingAllocatedQty: number;
@@ -40,7 +41,7 @@ interface RegMealRow {
   village: string;
   schoolNameEn: string;
   lastStudyYear: number | null;
-  meals: { code: string; selected: boolean; allocatedQty: number; issuedQty: number; remainingQty: number }[];
+  meals: { code: string; selected: boolean; requestedQty?: number; allocatedQty: number; issuedQty: number; remainingQty: number }[];
 }
 
 interface MealReportsResponse {
@@ -195,10 +196,11 @@ export default function AdminMealsPage() {
               </div>
               <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-[#f2e8da]">
                 <div>Selected: <strong>{m.totalAttendeesSelecting}</strong></div>
-                <div>Registrations: <strong>{m.registrationCount}</strong></div>
+                <div>Requested Qty: <strong className="text-blue-800">{m.totalRequestedQty ?? 0}</strong></div>
                 <div>Allocated: <strong className="text-[#6b1426]">{m.totalAllocatedQty}</strong></div>
                 <div>Issued: <strong className="text-emerald-700">{m.totalIssuedQty}</strong></div>
-                <div className="col-span-2">Remaining Allocated: <strong className="text-amber-700">{m.remainingAllocatedQty}</strong></div>
+                <div>Registrations: <strong>{m.registrationCount}</strong></div>
+                <div>Remaining: <strong className="text-amber-700">{m.remainingAllocatedQty}</strong></div>
               </div>
               <div className="h-2 rounded-full bg-[#f0e5d2] overflow-hidden">
                 <div className="h-full bg-emerald-600 transition-all" style={{ width: `${Math.min(100, m.issuancePercent)}%` }} />
@@ -263,8 +265,14 @@ export default function AdminMealsPage() {
                     if (!m || (!m.selected && m.allocatedQty === 0 && m.issuedQty === 0)) return <td key={code} className="text-gray-400">—</td>;
                     return (
                       <td key={code}>
-                        <span className="inline-block rounded bg-[#fff8e6] border border-[#dfb85d] px-1.5 py-0.5 font-semibold text-[#3d0b16]">
+                        <span
+                          title={`Requested: ${m.requestedQty ?? 0} | Allocated: ${m.allocatedQty} | Issued: ${m.issuedQty}`}
+                          className="inline-block rounded bg-[#fff8e6] border border-[#dfb85d] px-1.5 py-0.5 font-semibold text-[#3d0b16]"
+                        >
                           {m.issuedQty}/{m.allocatedQty}
+                          {(m.requestedQty ?? 0) > 0 && (
+                            <span className="ml-1 text-[10px] text-blue-800">(req {m.requestedQty})</span>
+                          )}
                         </span>
                       </td>
                     );

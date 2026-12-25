@@ -62,12 +62,18 @@ interface QuickMatch {
   day2CheckedIn?: boolean;
   checkedInTime?: string | null;
   selectedMealCodes?: string[];
+  selectedMealQuantities?: Record<string, number>;
 }
 
-function buildDefaultMealsFromSelection(mealTypes: MealType[], selectedCodes: string[]): MealStatusRow[] {
+function buildDefaultMealsFromSelection(
+  mealTypes: MealType[],
+  selectedCodes: string[],
+  selectedQuantities?: Record<string, number>,
+): MealStatusRow[] {
   const selSet = new Set(selectedCodes);
   return mealTypes.map((m, idx) => {
     const selected = selSet.has(m.code);
+    const reqQty = selected ? Math.max(1, selectedQuantities?.[m.code] ?? 1) : 0;
     return {
       mealTypeId: m.id ?? `tmp-${idx}`,
       code: m.code,
@@ -78,7 +84,8 @@ function buildDefaultMealsFromSelection(mealTypes: MealType[], selectedCodes: st
       subtitleEn: m.subtitle_en,
       subtitleGu: m.subtitle_gu,
       selected,
-      defaultQty: selected ? 1 : 0,
+      requestedQty: reqQty,
+      defaultQty: reqQty,
       allocatedQty: 0,
       issuedQty: 0,
       remainingQty: 0,
@@ -116,6 +123,7 @@ export default function AdminCheckInBackupPage() {
   const [regAddress, setRegAddress] = useState('');
   const [regOccupation, setRegOccupation] = useState('');
   const [regMeals, setRegMeals] = useState<string[]>([]);
+  const [regMealQtys, setRegMealQtys] = useState<Record<string, number>>({});
   const [regSubmitting, setRegSubmitting] = useState(false);
   const [regIdemKey, setRegIdemKey] = useState(() => `volweb-${crypto.randomUUID()}`);
   const [regDupConflict, setRegDupConflict] = useState<{
@@ -164,7 +172,9 @@ export default function AdminCheckInBackupPage() {
   const hydrateQtyDraft = (meals: MealStatusRow[]) => {
     const draft: Record<string, string> = {};
     for (const m of meals) {
-      const def = m.allocatedQty > 0 ? m.allocatedQty : (m.defaultQty ?? (m.selected ? 1 : 0));
+      const def = m.allocatedQty > 0
+        ? m.allocatedQty
+        : (m.defaultQty ?? (m.selected ? Math.max(1, m.requestedQty ?? 1) : 0));
       draft[m.code] = String(def);
     }
     setQtyDraft(draft);
@@ -211,7 +221,7 @@ export default function AdminCheckInBackupPage() {
     }
     // Pre-registered Excel alumnus: open directly in unified Check-in & 6-Meal panel
     // (promoted atomically ONLY when volunteer clicks Confirm Check-in & Issue Passes!)
-    const meals = buildDefaultMealsFromSelection(mealTypes, m.selectedMealCodes ?? []);
+    const meals = buildDefaultMealsFromSelection(mealTypes, m.selectedMealCodes ?? [], m.selectedMealQuantities);
     setResolved({
       kind: 'preregistered',
       alumniId: m.id,
@@ -416,6 +426,10 @@ export default function AdminCheckInBackupPage() {
           currentAddress: addressTrim,
           occupation: occTrim || null,
           selectedMealCodes: regMeals,
+          mealSelections: regMeals.map((code) => ({
+            mealCode: code,
+            quantity: Math.max(1, regMealQtys[code] ?? 1),
+          })),
           channel: 'web',
           confirmDistinctFromDuplicate: confirmDistinct,
         }),
@@ -432,6 +446,7 @@ export default function AdminCheckInBackupPage() {
       setRegAddress('');
       setRegOccupation('');
       setRegMeals([]);
+      setRegMealQtys({});
       setRegIdemKey(`volweb-${crypto.randomUUID()}`);
 
       await resolvePass({ registrationId: res.registrationId }, 'manual');
@@ -759,6 +774,9 @@ export default function AdminCheckInBackupPage() {
             mealCopy={mealCopy}
             selectedCodes={regMeals}
             onChange={setRegMeals}
+            quantities={regMealQtys}
+            onQuantitiesChange={setRegMealQtys}
+            maxQty={mealConfig.maxQtyPerMeal ?? 10}
           />
 
           <button
@@ -869,7 +887,7 @@ export default function AdminCheckInBackupPage() {
                     <Utensils className="w-4 h-4" /> All 6 Meal Passes (26 &amp; 27 Dec) — Editable
                   </h3>
                   <p className="text-[11px] text-[#6a5256] mt-0.5">
-                    Pre-selected meals default to <strong>1</strong>; unselected meals default to <strong>0</strong>. You can add or update any meal on the spot (max {maxAllowedQty} per meal).
+                    Pre-filled with each attendee&apos;s requested quantity (<strong>0</strong> if not selected). Adjust or confirm any meal before issuing (max {maxAllowedQty} per meal).
                   </p>
                 </div>
 
@@ -896,7 +914,7 @@ export default function AdminCheckInBackupPage() {
                           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
                             m.selected ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-600'
                           }`}>
-                            {m.selected ? 'Pre-selected' : 'Not selected'}
+                            {m.selected ? `Requested: ${Math.max(1, m.requestedQty ?? 1)}` : 'Not selected'}
                           </span>
                         </div>
 

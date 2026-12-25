@@ -15,12 +15,15 @@ const List<Map<String, dynamic>> kFallbackMealTypes = [
   {'code': 'd2_dinner', 'event_date': '2026-12-27', 'meal_slot': 'dinner', 'name_en': 'Dinner', 'name_gu': 'રાત્રિનું ભોજન', 'subtitle_en': null, 'subtitle_gu': null, 'sort_order': 6},
 ];
 
-/// Reusable 6-meal bilingual checkbox selector for attendees (ZERO quantity inputs, ZERO +/- buttons!).
+/// Reusable 6-meal bilingual selector with per-meal pass quantity controls (1..maxQty).
 class MealSelectionCheckboxes extends StatelessWidget {
   final AppLocaleController locale;
   final List<Map<String, dynamic>> mealTypes;
   final Set<String> selectedCodes;
   final ValueChanged<Set<String>> onChanged;
+  final Map<String, int>? quantities;
+  final ValueChanged<Map<String, int>>? onQuantitiesChanged;
+  final int maxQty;
   final bool disabled;
   final String? lockMessage;
 
@@ -30,6 +33,9 @@ class MealSelectionCheckboxes extends StatelessWidget {
     required this.mealTypes,
     required this.selectedCodes,
     required this.onChanged,
+    this.quantities,
+    this.onQuantitiesChanged,
+    this.maxQty = 10,
     this.disabled = false,
     this.lockMessage,
   });
@@ -37,9 +43,34 @@ class MealSelectionCheckboxes extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = locale;
+    final cap = maxQty.clamp(1, 100);
     final list = mealTypes.isNotEmpty ? mealTypes : kFallbackMealTypes;
     final day1 = list.where((m) => m['event_date'] == '2026-12-26').toList();
     final day2 = list.where((m) => m['event_date'] == '2026-12-27').toList();
+
+    int qtyOf(String code) {
+      if (!selectedCodes.contains(code)) return 0;
+      final q = quantities?[code] ?? 1;
+      return q < 1 ? 1 : (q > cap ? cap : q);
+    }
+
+    void setQty(String code, int rawNext) {
+      if (disabled) return;
+      final nextQty = rawNext.clamp(0, cap);
+      final nextCodes = Set<String>.from(selectedCodes);
+      final nextQtys = Map<String, int>.from(quantities ?? {});
+      if (nextQty <= 0) {
+        nextCodes.remove(code);
+        nextQtys.remove(code);
+      } else {
+        nextCodes.add(code);
+        nextQtys[code] = nextQty;
+      }
+      onChanged(nextCodes);
+      onQuantitiesChanged?.call(nextQtys);
+    }
+
+    final totalPasses = selectedCodes.fold<int>(0, (sum, c) => sum + qtyOf(c));
 
     Widget buildDaySection(String title, List<Map<String, dynamic>> items) {
       return Padding(
@@ -61,30 +92,66 @@ class MealSelectionCheckboxes extends StatelessWidget {
                 ...items.map((m) {
                   final code = m['code'].toString();
                   final checked = selectedCodes.contains(code);
+                  final qty = qtyOf(code);
                   final sub = l.isGu ? m['subtitle_gu'] : m['subtitle_en'];
-                  return CheckboxListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    activeColor: kMaroon,
-                    value: checked,
-                    onChanged: disabled
-                        ? null
-                        : (v) {
-                            final next = Set<String>.from(selectedCodes);
-                            if (v == true) {
-                              next.add(code);
-                            } else {
-                              next.remove(code);
-                            }
-                            onChanged(next);
-                          },
-                    title: Text(
-                      '${l.isGu ? m['name_gu'] : m['name_en']} (${l.isGu ? m['name_en'] : m['name_gu']})',
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: sub != null && sub.toString().isNotEmpty
-                        ? Text(sub.toString(), style: const TextStyle(fontSize: 11))
-                        : null,
+                  return Column(
+                    children: [
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        activeColor: kMaroon,
+                        value: checked,
+                        onChanged: disabled
+                            ? null
+                            : (v) => setQty(code, v == true ? 1 : 0),
+                        title: Text(
+                          '${l.isGu ? m['name_gu'] : m['name_en']} (${l.isGu ? m['name_en'] : m['name_gu']})',
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: sub != null && sub.toString().isNotEmpty
+                            ? Text(sub.toString(), style: const TextStyle(fontSize: 11))
+                            : null,
+                      ),
+                      if (checked && onQuantitiesChanged != null)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 14, right: 4, bottom: 6),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                l.tr('પાસની સંખ્યા', 'Pass Quantity'),
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: kMaroon),
+                              ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(Icons.remove_circle_outline, color: kMaroon, size: 22),
+                                    onPressed: disabled ? null : () => setQty(code, qty - 1),
+                                  ),
+                                  Container(
+                                    width: 34,
+                                    alignment: Alignment.center,
+                                    padding: const EdgeInsets.symmetric(vertical: 2),
+                                    decoration: BoxDecoration(
+                                      border: Border.all(color: const Color(0xFFD6C5A9)),
+                                      borderRadius: BorderRadius.circular(6),
+                                      color: Colors.white,
+                                    ),
+                                    child: Text('$qty', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                                  ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(Icons.add_circle_outline, color: kMaroon, size: 22),
+                                    onPressed: (disabled || qty >= cap) ? null : () => setQty(code, qty + 1),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                   );
                 }),
               ],
@@ -109,6 +176,15 @@ class MealSelectionCheckboxes extends StatelessWidget {
               const Icon(Icons.restaurant_menu, color: kMaroon, size: 18),
               const SizedBox(width: 6),
               Expanded(child: Text(l.mealHeading, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: kMaroon))),
+              if (totalPasses > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(color: kMaroon, borderRadius: BorderRadius.circular(12)),
+                  child: Text(
+                    l.tr('કુલ: $totalPasses', 'Total: $totalPasses'),
+                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 4),
@@ -155,6 +231,7 @@ class PreRegMealSelectionScreen extends StatefulWidget {
 
 class _PreRegMealSelectionScreenState extends State<PreRegMealSelectionScreen> {
   late Set<String> _selected;
+  late Map<String, int> _quantities;
   bool _saving = false;
   String? _err;
 
@@ -163,6 +240,12 @@ class _PreRegMealSelectionScreenState extends State<PreRegMealSelectionScreen> {
     super.initState();
     final raw = (widget.match['selectedMealCodes'] as List? ?? []).map((e) => e.toString());
     _selected = Set<String>.from(raw);
+    final rawQtys = (widget.match['selectedMealQuantities'] as Map?) ?? {};
+    _quantities = {};
+    for (final code in _selected) {
+      final q = (rawQtys[code] as num?)?.toInt() ?? 1;
+      _quantities[code] = q < 1 ? 1 : q;
+    }
   }
 
   Future<void> _confirmAndShowQr() async {
@@ -175,12 +258,22 @@ class _PreRegMealSelectionScreenState extends State<PreRegMealSelectionScreen> {
         'mode': 'pass_only',
         if (widget.activeDate.isNotEmpty) 'eventDate': widget.activeDate,
         if (!editsLocked) 'selectedMealCodes': _selected.toList(),
+        if (!editsLocked)
+          'mealSelections': _selected
+              .map((code) => {'mealCode': code, 'quantity': (_quantities[code] ?? 1).clamp(1, 100)})
+              .toList(),
         if (!editsLocked) 'mealSelectionsSubmitted': true,
       }) as Map;
 
       HapticFeedback.mediumImpact();
       if (!mounted) return;
       final savedCodes = (res['selectedMealCodes'] as List? ?? _selected.toList()).map((e) => e.toString()).toList();
+      final resQtysRaw = (res['selectedMealQuantities'] as Map?) ?? _quantities;
+      final savedQtys = <String, int>{};
+      for (final c in savedCodes) {
+        final q = (resQtysRaw[c] as num?)?.toInt() ?? (_quantities[c] ?? 1);
+        savedQtys[c] = q < 1 ? 1 : q;
+      }
       final marked = res['attendanceMarked'] == true;
 
       Navigator.pushReplacement(
@@ -197,6 +290,7 @@ class _PreRegMealSelectionScreenState extends State<PreRegMealSelectionScreen> {
             mobileVerified: false,
             attendancePending: !marked && res['day1CheckedIn'] != true && res['day2CheckedIn'] != true,
             selectedMealCodes: savedCodes,
+            selectedMealQuantities: savedQtys,
             mealTypes: widget.mealTypes,
           ),
         ),
@@ -247,6 +341,8 @@ class _PreRegMealSelectionScreenState extends State<PreRegMealSelectionScreen> {
             mealTypes: widget.mealTypes,
             selectedCodes: _selected,
             onChanged: (next) => setState(() => _selected = next),
+            quantities: _quantities,
+            onQuantitiesChanged: (next) => setState(() => _quantities = next),
             disabled: locked,
             lockMessage: locked
                 ? (lockReason == 'deadline_passed'
@@ -333,16 +429,19 @@ class _MealAllocationScreenState extends State<MealAllocationScreen> {
       final m = widget.preRegisteredMatch!;
       final catalog = (widget.mealTypes?.isNotEmpty == true) ? widget.mealTypes! : kFallbackMealTypes;
       final selectedSet = ((m['selectedMealCodes'] as List?) ?? []).map((e) => e.toString()).toSet();
+      final rawQtys = (m['selectedMealQuantities'] as Map?) ?? {};
       final meals = catalog.map((mt) {
         final code = mt['code'].toString();
         final sel = selectedSet.contains(code);
+        final reqQty = sel ? ((rawQtys[code] as num?)?.toInt() ?? 1).clamp(1, 100) : 0;
         return {
           'code': code,
           'eventDate': mt['event_date'],
           'nameEn': mt['name_en'],
           'nameGu': mt['name_gu'],
           'selected': sel,
-          'defaultQty': sel ? 1 : 0,
+          'requestedQty': reqQty,
+          'defaultQty': reqQty,
           'allocatedQty': 0,
           'issuedQty': 0,
           'remainingQty': 0,
@@ -387,7 +486,8 @@ class _MealAllocationScreenState extends State<MealAllocationScreen> {
       final alloc = (m['allocatedQty'] as num?)?.toInt() ?? 0;
       final def = alloc > 0
           ? alloc
-          : ((m['defaultQty'] as num?)?.toInt() ?? (m['selected'] == true ? 1 : 0));
+          : ((m['defaultQty'] as num?)?.toInt() ??
+              (m['selected'] == true ? ((m['requestedQty'] as num?)?.toInt() ?? 1).clamp(1, 100) : 0));
       if (_qtyCtrls.containsKey(code)) {
         _qtyCtrls[code]!.text = def.toString();
       } else {
@@ -629,8 +729,8 @@ class _MealAllocationScreenState extends State<MealAllocationScreen> {
                       const SizedBox(height: 6),
                       Text(
                         l.tr(
-                          'બધા ૬ ભોજન પાસ એડિટ કરી શકાય છે (પસંદ કરેલ: ૧, ન પસંદ કરેલ: ૦).',
-                          'All 6 meals are editable (pre-selected: 1, not selected: 0). Max $maxQty / meal.',
+                          'અરજદારે માંગેલ પાસની સંખ્યા પહેલેથી ભરેલી છે (પસંદ ન હોય તો ૦). જરૂર મુજબ બદલી શકાય છે.',
+                          'Pre-filled with attendee requested qty (0 if unselected). Adjust if needed (max $maxQty / meal).',
                         ),
                         style: const TextStyle(fontSize: 11, color: Colors.black54),
                       ),
@@ -659,7 +759,7 @@ class _MealAllocationScreenState extends State<MealAllocationScreen> {
                                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                                       ),
                                       Text(
-                                        '${selected ? l.tr('પસંદ કરેલ', 'Pre-selected') : l.tr('ન પસંદ કરેલ', 'Not selected')} • Issued: $issued',
+                                        '${selected ? l.tr('માંગેલ: ${(m['requestedQty'] as num?)?.toInt() ?? 1}', 'Requested: ${(m['requestedQty'] as num?)?.toInt() ?? 1}') : l.tr('ન પસંદ કરેલ', 'Not selected')} • Issued: $issued',
                                         style: TextStyle(fontSize: 11, color: selected ? Colors.green.shade800 : Colors.black54),
                                       ),
                                     ],

@@ -97,9 +97,9 @@ class _FakeApiClient extends ApiClient {
         'day1CheckedIn': false,
         'day2CheckedIn': true,
         'meals': [
-          {'mealTypeId': 'mt-1', 'code': 'd1_breakfast', 'eventDate': '2026-12-26', 'nameEn': 'Morning Breakfast', 'nameGu': 'સવારનો નાસ્તો', 'selected': true, 'defaultQty': 1, 'allocatedQty': 3, 'issuedQty': 3, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
-          {'mealTypeId': 'mt-2', 'code': 'd1_lunch', 'eventDate': '2026-12-26', 'nameEn': 'Lunch', 'nameGu': 'બપોરનું ભોજન', 'selected': true, 'defaultQty': 1, 'allocatedQty': 0, 'issuedQty': 0, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
-          {'mealTypeId': 'mt-3', 'code': 'd1_dinner', 'eventDate': '2026-12-26', 'nameEn': 'Dinner', 'nameGu': 'રાત્રિનું ભોજન', 'selected': false, 'defaultQty': 0, 'allocatedQty': 0, 'issuedQty': 0, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
+          {'mealTypeId': 'mt-1', 'code': 'd1_breakfast', 'eventDate': '2026-12-26', 'nameEn': 'Morning Breakfast', 'nameGu': 'સવારનો નાસ્તો', 'selected': true, 'requestedQty': 3, 'defaultQty': 3, 'allocatedQty': 3, 'issuedQty': 3, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
+          {'mealTypeId': 'mt-2', 'code': 'd1_lunch', 'eventDate': '2026-12-26', 'nameEn': 'Lunch', 'nameGu': 'બપોરનું ભોજન', 'selected': true, 'requestedQty': 2, 'defaultQty': 2, 'allocatedQty': 0, 'issuedQty': 0, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
+          {'mealTypeId': 'mt-3', 'code': 'd1_dinner', 'eventDate': '2026-12-26', 'nameEn': 'Dinner', 'nameGu': 'રાત્રિનું ભોજન', 'selected': false, 'requestedQty': 0, 'defaultQty': 0, 'allocatedQty': 0, 'issuedQty': 0, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
         ],
       };
     }
@@ -155,8 +155,21 @@ void main() {
     );
     expect(find.text('અમૃતપર્વ 2026 – ભોજન પાસ પસંદગી'), findsOneWidget);
     expect(find.byType(CheckboxListTile), findsNWidgets(6));
-    expect(find.byIcon(Icons.add), findsNothing);
-    expect(find.byIcon(Icons.remove), findsNothing);
+    expect(find.byIcon(Icons.add_circle_outline), findsNothing);
+
+    // Checking a meal reveals per-meal quantity controls (default 1 -> increment to 2)
+    final firstMealBox = find.byType(CheckboxListTile).first;
+    await tester.ensureVisible(firstMealBox);
+    await tester.pumpAndSettle();
+    await tester.tap(firstMealBox);
+    await tester.pumpAndSettle();
+    final addBtn = find.byIcon(Icons.add_circle_outline).first;
+    await tester.ensureVisible(addBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('1'), findsOneWidget);
+    await tester.tap(addBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('2'), findsOneWidget);
   });
 
   testWidgets('RegistrationScreen shows Other school option and reveals custom name field', (WidgetTester tester) async {
@@ -213,7 +226,7 @@ void main() {
     expect(find.textContaining('હાજરી બાકી છે'), findsOneWidget);
   });
 
-  testWidgets('Unified MealAllocationScreen makes all meals editable with default 1 selected / 0 unselected', (WidgetTester tester) async {
+  testWidgets('Unified MealAllocationScreen pre-fills attendee requestedQty and makes all meals editable', (WidgetTester tester) async {
     final locale = AppLocaleController();
     await locale.setLang(AppLang.en);
     final api = _FakeApiClient();
@@ -226,15 +239,14 @@ void main() {
     expect(find.text('Rameshbhai (Mock)'), findsOneWidget);
     expect(find.text('Checked In ✓'), findsOneWidget);
     expect(find.text('Day 2 (27 Dec) ✓'), findsOneWidget);
-    expect(find.text('Pre-selected • Issued: 3'), findsOneWidget);
-    expect(find.text('Pre-selected • Issued: 0'), findsOneWidget);
+    expect(find.text('Requested: 3 • Issued: 3'), findsOneWidget);
+    expect(find.text('Requested: 2 • Issued: 0'), findsOneWidget);
     expect(find.text('Not selected • Issued: 0'), findsOneWidget);
     expect(find.text('Update & Issue Meal Passes'), findsOneWidget);
-    // All 3 meal rows have editable Qty TextFields (previously locked unselected row is NOW editable!)
     final fields = tester.widgetList<TextField>(find.byType(TextField)).toList();
     expect(fields.length, 3);
     expect(fields[0].controller?.text, '3'); // already allocated
-    expect(fields[1].controller?.text, '1'); // selected, unallocated -> defaults to 1
+    expect(fields[1].controller?.text, '2'); // requested qty pre-filled for volunteer!
     expect(fields[2].controller?.text, '0'); // not selected -> defaults to 0 AND editable
   });
 

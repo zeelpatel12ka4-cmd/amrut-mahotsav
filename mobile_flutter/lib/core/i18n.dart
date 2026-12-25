@@ -39,12 +39,12 @@ class AppLocaleController extends ChangeNotifier {
   // Exact meal pass headings & instructions
   String get mealHeading => tr('અમૃતપર્વ 2026 – ભોજન પાસ પસંદગી', 'Amrutparv 2026 – Meal Pass Selection');
   String get mealInstruction => tr(
-        'આપને જે ભોજનના પાસ જોઈતા હોય તે પસંદ કરો. પસંદ કરેલા ભોજનના જરૂરી પાસ સંબંધિત કાઉન્ટર પરથી મેળવી લેવા.',
-        'Select the meal passes you need. Collect the required passes for selected meals from the respective counters.',
+        'આપને જે ભોજનના પાસ જોઈતા હોય તે પસંદ કરો અને કેટલા પાસ જોઈએ તેની સંખ્યા દાખલ કરો. રજિસ્ટ્રેશન ડેસ્ક પરથી પાસ મેળવી લેવા.',
+        'Select the meal passes you need and choose the quantity for each. Confirm and collect your passes at the registration desk.',
       );
   String get mealOptionalNote => tr(
-        'મરજિયાત — અહીં સંખ્યા દાખલ કરવાની નથી. સ્વયંસેવક QR સ્કેન કરીને સંખ્યા નક્કી કરશે.',
-        'Optional — no quantity needed here. Volunteers enter pass quantities after scanning your QR.',
+        'મરજિયાત — દરેક ભોજન માટે જરૂરી પાસની સંખ્યા પસંદ કરો. સ્વયંસેવક QR સ્કેન કરીને પુષ્ટિ કરશે.',
+        'Optional — pick pass quantity for each selected meal. Volunteers confirm & issue them on QR scan.',
       );
 
   // Retained legacy field getters

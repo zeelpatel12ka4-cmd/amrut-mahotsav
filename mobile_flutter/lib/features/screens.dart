@@ -28,6 +28,7 @@ class DigitalPassView extends StatelessWidget {
   final bool attendancePending;
   final bool showVolunteerActions;
   final List<String> selectedMealCodes;
+  final Map<String, int> selectedMealQuantities;
   final List<Map<String, dynamic>> mealTypes;
 
   const DigitalPassView({
@@ -43,6 +44,7 @@ class DigitalPassView extends StatelessWidget {
     this.attendancePending = false,
     this.showVolunteerActions = false,
     this.selectedMealCodes = const [],
+    this.selectedMealQuantities = const {},
     this.mealTypes = const [],
   });
 
@@ -154,7 +156,7 @@ class DigitalPassView extends StatelessWidget {
                         Text(l.tr('કોઈ ભોજન પસંદ કરેલ નથી.', 'No meals selected.'), style: const TextStyle(fontSize: 12, color: Colors.black54))
                       else
                         ...chosenMeals.map((m) => Text(
-                              '• ${m['event_date'] == '2026-12-26' ? l.tr('26 ડિસે.', '26 Dec') : l.tr('27 ડિસે.', '27 Dec')} — ${l.isGu ? m['name_gu'] : m['name_en']}',
+                              '• ${m['event_date'] == '2026-12-26' ? l.tr('26 ડિસે.', '26 Dec') : l.tr('27 ડિસે.', '27 Dec')} — ${l.isGu ? m['name_gu'] : m['name_en']} × ${selectedMealQuantities[m['code'].toString()] ?? 1}',
                               style: const TextStyle(fontSize: 12),
                             )),
                     ],
@@ -295,6 +297,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   List<Map<String, dynamic>> _mealTypes = kFallbackMealTypes;
   String? _selectedSchoolId;
   Set<String> _selectedMealCodes = {};
+  Map<String, int> _mealQuantities = {};
+  int _maxQtyPerMeal = 10;
   bool _busy = false;
   bool _isOnline = true;
   String? _error;
@@ -325,10 +329,13 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       final cfg = await widget.api.get('/config/public') as Map;
       final list = (cfg['schools'] as List? ?? []).cast<Map<String, dynamic>>();
       final meals = (cfg['mealTypes'] as List? ?? []).cast<Map<String, dynamic>>();
+      final mCfg = cfg['mealConfig'] as Map?;
+      final maxQ = (mCfg?['maxQtyPerMeal'] as num?)?.toInt();
       if (mounted) {
         setState(() {
           _schools = list;
           if (meals.isNotEmpty) _mealTypes = meals;
+          if (maxQ != null && maxQ >= 1 && maxQ <= 100) _maxQtyPerMeal = maxQ;
         });
       }
     } catch (_) {}
@@ -364,6 +371,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           'currentAddress': _currentAddressCtrl.text.trim(),
           'occupation': occTrim.isEmpty ? null : occTrim,
           'selectedMealCodes': _selectedMealCodes.toList(),
+          'mealSelections': _selectedMealCodes
+              .map((code) => {'mealCode': code, 'quantity': (_mealQuantities[code] ?? 1).clamp(1, _maxQtyPerMeal)})
+              .toList(),
           'channel': 'flutter',
           'confirmDistinctFromDuplicate': confirmDistinct,
         },
@@ -372,6 +382,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
       if (!mounted) return;
       final savedMeals = (data['selectedMealCodes'] as List? ?? _selectedMealCodes.toList()).map((e) => e.toString()).toList();
+      final resQtysRaw = (data['selectedMealQuantities'] as Map?) ?? _mealQuantities;
+      final savedQtys = <String, int>{};
+      for (final c in savedMeals) {
+        final q = (resQtysRaw[c] as num?)?.toInt() ?? (_mealQuantities[c] ?? 1);
+        savedQtys[c] = q < 1 ? 1 : q;
+      }
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
@@ -387,6 +403,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             attendancePending: !widget.isVolunteerMode,
             showVolunteerActions: widget.isVolunteerMode,
             selectedMealCodes: savedMeals,
+            selectedMealQuantities: savedQtys,
             mealTypes: _mealTypes,
           ),
         ),
@@ -522,6 +539,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                     mealTypes: _mealTypes,
                     selectedCodes: _selectedMealCodes,
                     onChanged: (next) => setState(() => _selectedMealCodes = next),
+                    quantities: _mealQuantities,
+                    onQuantitiesChanged: (next) => setState(() => _mealQuantities = next),
+                    maxQty: _maxQtyPerMeal,
                   ),
                   const SizedBox(height: 16),
                   SizedBox(

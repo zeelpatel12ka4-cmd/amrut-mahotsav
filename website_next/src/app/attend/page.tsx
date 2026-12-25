@@ -49,6 +49,7 @@ interface LookupMatch {
   checkedInTime: string | null;
   hasMealSelections?: boolean;
   selectedMealCodes?: string[];
+  selectedMealQuantities?: Record<string, number>;
   mealEditsAllowed?: boolean;
   mealEditLockReason?: 'deadline_passed' | 'edits_locked' | null;
 }
@@ -74,6 +75,7 @@ interface ConfirmedPass {
   day1CheckedIn?: boolean;
   day2CheckedIn?: boolean;
   selectedMealCodes?: string[];
+  selectedMealQuantities?: Record<string, number>;
   qrPayloadUrl: string;
   capabilityToken: string;
 }
@@ -108,6 +110,7 @@ export default function QuickAttendPage() {
   // Explicit Step 2 state (must select attendee first, then select meals before QR!)
   const [selectedMatch, setSelectedMatch] = useState<LookupMatch | null>(null);
   const [mealCodes, setMealCodes] = useState<string[]>([]);
+  const [mealQuantities, setMealQuantities] = useState<Record<string, number>>({});
   const [savingMeals, setSavingMeals] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -173,7 +176,13 @@ export default function QuickAttendPage() {
 
   const openMealSelection = (m: LookupMatch) => {
     setSelectedMatch(m);
-    setMealCodes(m.selectedMealCodes ?? []);
+    const codes = m.selectedMealCodes ?? [];
+    setMealCodes(codes);
+    const qmap: Record<string, number> = {};
+    for (const c of codes) {
+      qmap[c] = Math.max(1, m.selectedMealQuantities?.[c] ?? 1);
+    }
+    setMealQuantities(qmap);
     setSaveError(null);
     setError(null);
   };
@@ -201,7 +210,14 @@ export default function QuickAttendPage() {
           eventDate: activeDate || undefined,
           overrideSchoolId: overrideSchool[selectedMatch.id] || null,
           overrideYear: parsedYear ?? null,
-          ...(editsLocked ? {} : { selectedMealCodes: mealCodes, mealSelectionsSubmitted: true }),
+          ...(editsLocked ? {} : {
+            selectedMealCodes: mealCodes,
+            mealSelections: mealCodes.map((code) => ({
+              mealCode: code,
+              quantity: Math.max(1, mealQuantities[code] ?? 1),
+            })),
+            mealSelectionsSubmitted: true,
+          }),
         }),
       });
       setConfirmed(res);
@@ -219,6 +235,7 @@ export default function QuickAttendPage() {
                 registrationId: res.registrationId,
                 hasMealSelections: true,
                 selectedMealCodes: res.selectedMealCodes ?? mealCodes,
+                selectedMealQuantities: res.selectedMealQuantities ?? mealQuantities,
                 day1CheckedIn: Boolean(res.day1CheckedIn ?? row.day1CheckedIn),
                 day2CheckedIn: Boolean(res.day2CheckedIn ?? row.day2CheckedIn),
               }
@@ -335,6 +352,7 @@ export default function QuickAttendPage() {
               </div>
               {(() => {
                 const codes = confirmed.selectedMealCodes ?? [];
+                const qtys = confirmed.selectedMealQuantities ?? mealQuantities;
                 const chosen = mealTypes.filter((m) => codes.includes(m.code));
                 if (chosen.length === 0) {
                   return <p className="text-[#6a5256]">{isGu ? 'કોઈ ભોજન પસંદ કરેલ નથી.' : 'No meals selected.'}</p>;
@@ -344,6 +362,7 @@ export default function QuickAttendPage() {
                     {chosen.map((m) => (
                       <li key={m.code}>
                         {m.event_date === '2026-12-26' ? (isGu ? '26 ડિસે.' : '26 Dec') : (isGu ? '27 ડિસે.' : '27 Dec')} — {isGu ? m.name_gu : m.name_en}
+                        <span className="ml-1 font-bold text-[#6b1426]">× {Math.max(1, qtys[m.code] ?? 1)}</span>
                       </li>
                     ))}
                   </ul>
@@ -424,6 +443,9 @@ export default function QuickAttendPage() {
               mealCopy={mealCopy}
               selectedCodes={mealCodes}
               onChange={setMealCodes}
+              quantities={mealQuantities}
+              onQuantitiesChange={setMealQuantities}
+              maxQty={config?.mealConfig?.maxQtyPerMeal ?? 10}
               disabled={selectedMatch.mealEditsAllowed === false}
               lockMessage={
                 selectedMatch.mealEditsAllowed === false
