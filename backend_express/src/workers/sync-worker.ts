@@ -2,6 +2,7 @@ import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { getSupabaseAdmin } from '../config/supabase.js';
 import { buildMasterWorkbookBuffer } from '../integrations/excel/master-workbook.js';
+import { fetchAllRows } from '../utils/paginate.js';
 
 interface SyncJobRow {
   id: string;
@@ -20,16 +21,43 @@ interface SyncJobRow {
 export async function rebuildAndUploadMasterWorkbook(batchLabel: string): Promise<{ versionKey: string; regCount: number; attCount: number }> {
   const admin = getSupabaseAdmin();
 
-  const [schoolsRes, regsRes, attRes, dupRes, jobsRes] = await Promise.all([
+  const [schoolsRes, regs, att, dups, jobs] = await Promise.all([
     admin.from('schools').select('id, name_en, name_gu'),
-    admin.from('event_registrations').select('*').order('created_at', { ascending: true }),
-    admin.from('attendance').select('*').order('check_in_time', { ascending: true }),
-    admin.from('duplicate_logs').select('*').order('created_at', { ascending: false }),
-    admin.from('sync_jobs').select('*').order('created_at', { ascending: false }).limit(2000),
+    fetchAllRows<Record<string, unknown>>((from, to) =>
+      admin
+        .from('event_registrations')
+        .select('*')
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllRows<Record<string, unknown>>((from, to) =>
+      admin
+        .from('attendance')
+        .select('*')
+        .order('check_in_time', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllRows<Record<string, unknown>>((from, to) =>
+      admin
+        .from('duplicate_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to),
+    ),
+    fetchAllRows<Record<string, unknown>>(
+      (from, to) =>
+        admin
+          .from('sync_jobs')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to),
+      2000,
+    ),
   ]);
-
-  if (regsRes.error) throw regsRes.error;
-  if (attRes.error) throw attRes.error;
 
   const schoolsById = new Map<string, { nameEn: string; nameGu: string }>();
   for (const s of schoolsRes.data ?? []) {
@@ -41,10 +69,10 @@ export async function rebuildAndUploadMasterWorkbook(batchLabel: string): Promis
     eventDay1: env.EVENT_DAY_1,
     eventDay2: env.EVENT_DAY_2,
     generatedAtIso: nowIso,
-    registrations: regsRes.data ?? [],
-    attendance: attRes.data ?? [],
-    duplicates: dupRes.data ?? [],
-    syncJobs: jobsRes.data ?? [],
+    registrations: regs,
+    attendance: att,
+    duplicates: dups,
+    syncJobs: jobs,
     schoolsById,
   });
 
@@ -66,8 +94,8 @@ export async function rebuildAndUploadMasterWorkbook(batchLabel: string): Promis
       versionKey,
       bucket: env.SYNC_STORAGE_BUCKET,
       generatedAt: nowIso,
-      registrationCount: (regsRes.data ?? []).length,
-      attendanceCount: (attRes.data ?? []).length,
+      registrationCount: regs.length,
+      attendanceCount: att.length,
       bytes: buffer.byteLength,
     },
   });
@@ -75,8 +103,8 @@ export async function rebuildAndUploadMasterWorkbook(batchLabel: string): Promis
 
   return {
     versionKey,
-    regCount: (regsRes.data ?? []).length,
-    attCount: (attRes.data ?? []).length,
+    regCount: regs.length,
+    attCount: att.length,
   };
 }
 
