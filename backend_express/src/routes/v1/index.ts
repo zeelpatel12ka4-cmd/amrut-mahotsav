@@ -5,6 +5,8 @@ import ExcelJS from 'exceljs';
 import { env } from '../../config/env.js';
 import { getSupabaseAdmin, getSupabaseAnon } from '../../config/supabase.js';
 import {
+  evictStaffTokenFromCache,
+  invalidateStaffAuthCache,
   optionalAuth,
   rateLimit,
   requireAuth,
@@ -25,7 +27,7 @@ import { renderIdCardsPdf } from '../../integrations/pdf/pdf-renderer.js';
 import type { CardLayoutConfig } from '../../integrations/pdf/id-card-template.js';
 import { reconcileAndCompletePending } from '../../workers/sync-worker.js';
 import { CANONICAL_MEAL_TYPES, DEFAULT_MEAL_CONFIG, MEAL_COPY, isMealSelectionEditingAllowed, mapMealRpcError, resolveRequestedMealItems } from '../../utils/meals.js';
-import { loadMealCatalogAndConfig, loadRegistrationMeals, mealsRouter } from './meals.js';
+import { invalidateMealCatalogCache, loadMealCatalogAndConfig, loadRegistrationMeals, mealsRouter } from './meals.js';
 import { sheetsSyncRouter } from './sheets-sync.js';
 import {
   buildAndCacheSingleIdCardPdf,
@@ -68,14 +70,48 @@ export const v1Router = Router();
 v1Router.use(mealsRouter);
 v1Router.use(sheetsSyncRouter);
 
+const HEALTH_CACHE_TTL_MS = 15_000;
+let healthCache: { status: string; db: string; expiresAt: number } | null = null;
+const PUBLIC_CONFIG_TTL_MS = 30_000;
+let publicConfigCache: { payload: Record<string, unknown>; expiresAt: number } | null = null;
+let publicConfigInFlight: Promise<Record<string, unknown>> | null = null;
+
+function invalidatePublicConfigCache(): void {
+  publicConfigCache = null;
+  invalidateMealCatalogCache();
+}
+
 // 1. Health & Public Config
 v1Router.get('/health', async (_req, res) => {
-  let dbStatus = 'not_configured';
-  if (env.isConfigured) {
-    const { error } = await getSupabaseAdmin().from('schools').select('id').limit(1);
-    dbStatus = error ? 'error' : 'ok';
+  if (!env.isConfigured) {
+    sendSuccess(res, { status: 'ok', db: 'not_configured', serverTime: new Date().toISOString() });
+    return;
   }
-  sendSuccess(res, { status: dbStatus === 'error' ? 'degraded' : 'ok', db: dbStatus, serverTime: new Date().toISOString() });
+  const now = Date.now();
+  if (healthCache && healthCache.expiresAt > now) {
+    sendSuccess(res, { status: healthCache.status, db: healthCache.db, serverTime: new Date().toISOString() });
+    return;
+  }
+  let dbStatus = 'ok';
+  try {
+    const probe = getSupabaseAdmin()
+      .from('schools')
+      .select('id')
+      .limit(1)
+      .then((r) => r, (err: unknown) => ({ error: err }));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<{ error: Error }>((resolve) => {
+      timer = setTimeout(() => resolve({ error: new Error('health_timeout') }), 2_000);
+    });
+    const resProbe = await Promise.race([probe, timeout]);
+    if (timer) clearTimeout(timer);
+    if (resProbe && 'error' in resProbe && resProbe.error) dbStatus = 'degraded';
+  } catch {
+    dbStatus = 'degraded';
+  }
+  const status = dbStatus === 'ok' ? 'ok' : 'degraded';
+  healthCache = { status, db: dbStatus, expiresAt: Date.now() + HEALTH_CACHE_TTL_MS };
+  sendSuccess(res, { status, db: dbStatus, serverTime: new Date().toISOString() });
 });
 
 v1Router.get('/config/public', async (_req, res) => {
@@ -95,27 +131,48 @@ v1Router.get('/config/public', async (_req, res) => {
     });
     return;
   }
-  const admin = getSupabaseAdmin();
-  const [{ data: cfgRow }, { data: schools }, mealMeta] = await Promise.all([
-    admin.from('system_settings').select('value').eq('key', 'event_config').single(),
-    admin.from('schools').select('id, code, name_gu, name_en').eq('is_active', true).order('sort_order', { ascending: true }),
-    loadMealCatalogAndConfig().catch(() => ({ mealTypes: [], mealConfig: DEFAULT_MEAL_CONFIG })),
-  ]);
-  const cfg = (cfgRow?.value as Record<string, unknown> | undefined) ?? {};
-  sendSuccess(res, {
-    eventNameEn: cfg.eventNameEn ?? 'Amrut Mahotsav 2026',
-    eventNameGu: cfg.eventNameGu ?? 'અમૃત મહોત્સવ ૨૦૨૬',
-    legacyPeriod: cfg.legacyPeriod ?? '1952–2026',
-    day1Date: cfg.day1Date ?? env.EVENT_DAY_1,
-    day2Date: cfg.day2Date ?? env.EVENT_DAY_2,
-    selfRegistrationOpen: cfg.selfRegistrationOpen ?? true,
-    selfCheckInByMobileEnabled: cfg.selfCheckInByMobileEnabled !== false,
-    otpEnabled: Boolean(cfg.otpEnabled ?? env.OTP_ENABLED),
-    schools: schools ?? [],
-    mealTypes: mealMeta.mealTypes.length > 0 ? mealMeta.mealTypes : CANONICAL_MEAL_TYPES,
-    mealConfig: mealMeta.mealConfig,
-    mealCopy: MEAL_COPY,
-  });
+  res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=30');
+  const now = Date.now();
+  if (publicConfigCache && publicConfigCache.expiresAt > now) {
+    sendSuccess(res, publicConfigCache.payload);
+    return;
+  }
+  if (!publicConfigInFlight) {
+    publicConfigInFlight = (async () => {
+      const admin = getSupabaseAdmin();
+      const [{ data: cfgRow, error: cfgErr }, { data: schools, error: sErr }, mealMeta] = await Promise.all([
+        admin.from('system_settings').select('value').eq('key', 'event_config').single(),
+        admin.from('schools').select('id, code, name_gu, name_en').eq('is_active', true).order('sort_order', { ascending: true }),
+        loadMealCatalogAndConfig().catch(() => ({ mealTypes: [], mealConfig: DEFAULT_MEAL_CONFIG })),
+      ]);
+      if ((cfgErr || sErr) && publicConfigCache) {
+        return publicConfigCache.payload;
+      }
+      const cfg = (cfgRow?.value as Record<string, unknown> | undefined) ?? {};
+      const payload: Record<string, unknown> = {
+        eventNameEn: cfg.eventNameEn ?? 'Amrut Mahotsav 2026',
+        eventNameGu: cfg.eventNameGu ?? 'અમૃત મહોત્સવ ૨૦૨૬',
+        legacyPeriod: cfg.legacyPeriod ?? '1952–2026',
+        day1Date: cfg.day1Date ?? env.EVENT_DAY_1,
+        day2Date: cfg.day2Date ?? env.EVENT_DAY_2,
+        selfRegistrationOpen: cfg.selfRegistrationOpen ?? true,
+        selfCheckInByMobileEnabled: cfg.selfCheckInByMobileEnabled !== false,
+        otpEnabled: Boolean(cfg.otpEnabled ?? env.OTP_ENABLED),
+        schools: schools ?? [],
+        mealTypes: mealMeta.mealTypes.length > 0 ? mealMeta.mealTypes : CANONICAL_MEAL_TYPES,
+        mealConfig: mealMeta.mealConfig,
+        mealCopy: MEAL_COPY,
+      };
+      if (!cfgErr && !sErr) {
+        publicConfigCache = { payload, expiresAt: Date.now() + PUBLIC_CONFIG_TTL_MS };
+      }
+      return payload;
+    })().finally(() => {
+      publicConfigInFlight = null;
+    });
+  }
+  const payload = await publicConfigInFlight;
+  sendSuccess(res, payload);
 });
 
 // 2. Express-Proxied Auth (R2 — zero Supabase keys bundled in Flutter APK or frontend!)
@@ -171,7 +228,8 @@ v1Router.post('/auth/refresh', rateLimit('auth_refresh', 30, 60), validateBody(R
   });
 });
 
-v1Router.post('/auth/logout', optionalAuth, async (_req, res) => {
+v1Router.post('/auth/logout', optionalAuth, async (req, res) => {
+  evictStaffTokenFromCache(req);
   res.clearCookie('am_access_token', { path: '/' });
   sendSuccess(res, { loggedOut: true });
 });
@@ -677,6 +735,7 @@ v1Router.patch('/admin/volunteers/:id', requireAuth, requireRole('super_admin'),
   if (b.permissions !== undefined) updates.permissions = b.permissions;
   const { data, error } = await admin.from('profiles').update(updates).eq('id', id).select('*').single();
   if (error) throw error;
+  invalidateStaffAuthCache(id);
   await admin.from('audit_logs').insert({ actor_id: req.staff!.id, actor_role: req.staff!.role, action: 'volunteer.update', target_table: 'profiles', target_id: id, after_data: updates, request_id: req.requestId, ip_hash: hashIp(req.ip) });
   sendSuccess(res, data);
 });
@@ -703,6 +762,7 @@ v1Router.post('/admin/schools', requireAuth, requireRole('admin', 'super_admin')
   const b = req.body as { code: string; nameGu: string; nameEn: string; aliases: string[]; isActive: boolean; sortOrder: number };
   const { data, error } = await getSupabaseAdmin().from('schools').insert({ code: b.code, name_gu: b.nameGu, name_en: b.nameEn, aliases: b.aliases, is_active: b.isActive, sort_order: b.sortOrder }).select('*').single();
   if (error) throw error;
+  invalidatePublicConfigCache();
   sendSuccess(res, data, 201);
 });
 
@@ -726,6 +786,7 @@ v1Router.patch('/admin/settings/:key', requireAuth, requireRole('super_admin'), 
     .select('*')
     .single();
   if (error) throw error;
+  invalidatePublicConfigCache();
   await getSupabaseAdmin().from('audit_logs').insert({ actor_id: req.staff!.id, actor_role: req.staff!.role, action: 'settings.update', target_table: 'system_settings', target_id: key, after_data: validatedValue, request_id: req.requestId, ip_hash: hashIp(req.ip) });
   sendSuccess(res, data);
 });

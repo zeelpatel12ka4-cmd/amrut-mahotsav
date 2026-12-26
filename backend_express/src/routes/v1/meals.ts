@@ -58,15 +58,42 @@ export interface DbMealType {
   is_active: boolean;
 }
 
+const MEAL_CATALOG_TTL_MS = 60_000;
+let mealCatalogCache: { value: { mealTypes: DbMealType[]; mealConfig: MealConfig }; expiresAt: number } | null = null;
+let mealCatalogInFlight: Promise<{ mealTypes: DbMealType[]; mealConfig: MealConfig }> | null = null;
+
+export function invalidateMealCatalogCache(): void {
+  mealCatalogCache = null;
+}
+
 export async function loadMealCatalogAndConfig(): Promise<{ mealTypes: DbMealType[]; mealConfig: MealConfig }> {
-  const admin = getSupabaseAdmin();
-  const [{ data: typesData }, { data: cfgRow }] = await Promise.all([
-    admin.from('meal_types').select('*').eq('is_active', true).order('sort_order', { ascending: true }),
-    admin.from('system_settings').select('value').eq('key', 'meal_config').maybeSingle(),
-  ]);
-  const mealTypes = (typesData ?? []) as DbMealType[];
-  const mealConfig = cfgRow?.value ? normalizeMealConfig(cfgRow.value) : DEFAULT_MEAL_CONFIG;
-  return { mealTypes, mealConfig };
+  const now = Date.now();
+  if (mealCatalogCache && mealCatalogCache.expiresAt > now) {
+    return mealCatalogCache.value;
+  }
+  if (mealCatalogInFlight) return mealCatalogInFlight;
+
+  mealCatalogInFlight = (async () => {
+    const admin = getSupabaseAdmin();
+    const [{ data: typesData, error: tErr }, { data: cfgRow, error: cErr }] = await Promise.all([
+      admin.from('meal_types').select('*').eq('is_active', true).order('sort_order', { ascending: true }),
+      admin.from('system_settings').select('value').eq('key', 'meal_config').maybeSingle(),
+    ]);
+    if (tErr || cErr) {
+      if (mealCatalogCache) return mealCatalogCache.value;
+    }
+    const mealTypes = (typesData ?? []) as DbMealType[];
+    const mealConfig = cfgRow?.value ? normalizeMealConfig(cfgRow.value) : DEFAULT_MEAL_CONFIG;
+    const value = { mealTypes, mealConfig };
+    if (!tErr && !cErr) {
+      mealCatalogCache = { value, expiresAt: Date.now() + MEAL_CATALOG_TTL_MS };
+    }
+    return value;
+  })().finally(() => {
+    mealCatalogInFlight = null;
+  });
+
+  return mealCatalogInFlight;
 }
 
 export async function loadRegistrationMeals(
