@@ -33,6 +33,7 @@ import {
   type MealConfig,
 } from '../../utils/meals.js';
 import { buildExportBuffer } from '../../integrations/excel/master-workbook.js';
+import { fetchAllRows } from '../../utils/paginate.js';
 import { getRegistrationByIdOrCode } from '../../services/registration.service.js';
 import {
   CheckInAndMealsSchema,
@@ -614,18 +615,45 @@ async function loadAdminMealDataset(filters: {
   volunteerId?: string;
 }) {
   const admin = getSupabaseAdmin();
-  const [{ mealTypes, mealConfig }, regsRes, selRes, allocRes, issueRes, countersRes, profsRes] = await Promise.all([
+  const [{ mealTypes, mealConfig }, regsRaw, selData, allocData, issueData, countersRes, profsRes] = await Promise.all([
     loadMealCatalogAndConfig(),
-    admin
-      .from('event_registrations')
-      .select('id, registration_id, full_name, mobile_e164, school_id, school_other_text, last_study_year, village, current_city, status, schools(name_gu, name_en)')
-      .neq('status', 'deactivated'),
-    admin.from('meal_selections').select('registration_id, meal_type_id, selected, requested_qty').eq('selected', true),
-    admin.from('meal_allocations').select('id, registration_id, meal_type_id, allocated_qty, allocated_by, counter_id, allocated_at, updated_at'),
-    admin.from('meal_issuances').select('id, registration_id, meal_type_id, meal_counter_id, issued_qty, issued_by, note, issued_at'),
+    fetchAllRows((from, to) =>
+      admin
+        .from('event_registrations')
+        .select('id, registration_id, full_name, mobile_e164, school_id, school_other_text, last_study_year, village, current_city, status, schools(name_gu, name_en)')
+        .neq('status', 'deactivated')
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllRows((from, to) =>
+      admin
+        .from('meal_selections')
+        .select('registration_id, meal_type_id, selected, requested_qty')
+        .eq('selected', true)
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllRows((from, to) =>
+      admin
+        .from('meal_allocations')
+        .select('id, registration_id, meal_type_id, allocated_qty, allocated_by, counter_id, allocated_at, updated_at')
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllRows((from, to) =>
+      admin
+        .from('meal_issuances')
+        .select('id, registration_id, meal_type_id, meal_counter_id, issued_qty, issued_by, note, issued_at')
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
     admin.from('meal_counters').select('id, code, name, meal_type_id, status'),
     admin.from('profiles').select('id, full_name, email, role'),
   ]);
+  const regsRes = { data: regsRaw };
+  const selRes = { data: selData };
+  const allocRes = { data: allocData };
+  const issueRes = { data: issueData };
 
   let filteredMealTypes = mealTypes;
   if (filters.eventDate) filteredMealTypes = filteredMealTypes.filter((m) => m.event_date === filters.eventDate);

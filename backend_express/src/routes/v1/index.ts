@@ -23,6 +23,7 @@ import { normalizeNameForMatch, trimCollapseSpaces } from '../../utils/normalize
 import { buildExportBuffer } from '../../integrations/excel/master-workbook.js';
 import { isCsvUpload, matrixToObjects, parseCsvMatrix } from '../../utils/csv.js';
 import { buildSchoolWiseSummary, resolveCustomExportColumns } from '../../utils/exports.js';
+import { fetchAllRows } from '../../utils/paginate.js';
 import { renderIdCardsPdf } from '../../integrations/pdf/pdf-renderer.js';
 import type { CardLayoutConfig } from '../../integrations/pdf/id-card-template.js';
 import { reconcileAndCompletePending } from '../../workers/sync-worker.js';
@@ -585,36 +586,61 @@ v1Router.post('/admin/offline-reconcile', requireAuth, requireRole('admin', 'sup
 // 6. Admin Dashboard & Reports
 v1Router.get('/admin/dashboard', requireAuth, requireRole('admin', 'super_admin'), async (_req, res) => {
   const admin = getSupabaseAdmin();
-  const [regsRes, attRes, dupRes, syncRes, recentRegRes] = await Promise.all([
-    admin.from('event_registrations').select('id, source, status, created_at'),
-    admin.from('attendance').select('registration_id, event_date, status').eq('status', 'checked_in'),
-    admin.from('duplicate_logs').select('status').in('status', ['possible_match', 'needs_review']),
-    admin.from('sync_jobs').select('status'),
+  const [
+    totalRegsRes,
+    selfRegsRes,
+    volRegsRes,
+    deactRegsRes,
+    attRows,
+    dupCountRes,
+    syncPendingRes,
+    syncLeasedRes,
+    syncCompletedRes,
+    syncFailedRes,
+    recentRegRes,
+  ] = await Promise.all([
+    admin.from('event_registrations').select('id', { count: 'exact', head: true }).neq('status', 'deactivated'),
+    admin.from('event_registrations').select('id', { count: 'exact', head: true }).neq('status', 'deactivated').like('source', 'self_%'),
+    admin.from('event_registrations').select('id', { count: 'exact', head: true }).neq('status', 'deactivated').like('source', 'volunteer_%'),
+    admin.from('event_registrations').select('id').eq('status', 'deactivated'),
+    fetchAllRows<{ registration_id: string; event_date: string }>((from, to) =>
+      admin
+        .from('attendance')
+        .select('registration_id, event_date')
+        .eq('status', 'checked_in')
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    admin.from('duplicate_logs').select('id', { count: 'exact', head: true }).in('status', ['possible_match', 'needs_review']),
+    admin.from('sync_jobs').select('id', { count: 'exact', head: true }).in('status', ['pending', 'retry']),
+    admin.from('sync_jobs').select('id', { count: 'exact', head: true }).eq('status', 'leased'),
+    admin.from('sync_jobs').select('id', { count: 'exact', head: true }).eq('status', 'completed'),
+    admin.from('sync_jobs').select('id', { count: 'exact', head: true }).eq('status', 'failed'),
     admin.from('event_registrations').select('id, registration_id, full_name, source, status, created_at').order('created_at', { ascending: false }).limit(8),
   ]);
 
-  const regs = (regsRes.data ?? []).filter((r) => r.status !== 'deactivated');
-  const att = attRes.data ?? [];
-  const d1Set = new Set(att.filter((a) => a.event_date === env.EVENT_DAY_1).map((a) => a.registration_id));
-  const d2Set = new Set(att.filter((a) => a.event_date === env.EVENT_DAY_2).map((a) => a.registration_id));
+  const deactivatedSet = new Set((deactRegsRes.data ?? []).map((r) => String(r.id)));
+  const activeAtt = attRows.filter((a) => !deactivatedSet.has(String(a.registration_id)));
+  const d1Set = new Set(activeAtt.filter((a) => a.event_date === env.EVENT_DAY_1).map((a) => a.registration_id));
+  const d2Set = new Set(activeAtt.filter((a) => a.event_date === env.EVENT_DAY_2).map((a) => a.registration_id));
   const anyAtt = new Set([...d1Set, ...d2Set]);
-  const sync = syncRes.data ?? [];
+  const totalRegs = totalRegsRes.count ?? 0;
 
   sendSuccess(res, {
     totals: {
-      registrations: regs.length,
-      selfRegistrations: regs.filter((r) => String(r.source).startsWith('self_')).length,
-      volunteerRegistrations: regs.filter((r) => String(r.source).startsWith('volunteer_')).length,
+      registrations: totalRegs,
+      selfRegistrations: selfRegsRes.count ?? 0,
+      volunteerRegistrations: volRegsRes.count ?? 0,
       day1Attendance: d1Set.size,
       day2Attendance: d2Set.size,
-      registeredNotAttended: regs.filter((r) => !anyAtt.has(r.id)).length,
-      unresolvedDuplicates: (dupRes.data ?? []).length,
+      registeredNotAttended: Math.max(0, totalRegs - anyAtt.size),
+      unresolvedDuplicates: dupCountRes.count ?? 0,
     },
     syncHealth: {
-      pending: sync.filter((j) => j.status === 'pending' || j.status === 'retry').length,
-      leased: sync.filter((j) => j.status === 'leased').length,
-      completed: sync.filter((j) => j.status === 'completed').length,
-      failed: sync.filter((j) => j.status === 'failed').length,
+      pending: syncPendingRes.count ?? 0,
+      leased: syncLeasedRes.count ?? 0,
+      completed: syncCompletedRes.count ?? 0,
+      failed: syncFailedRes.count ?? 0,
     },
     recentRegistrations: recentRegRes.data ?? [],
   });
@@ -622,13 +648,27 @@ v1Router.get('/admin/dashboard', requireAuth, requireRole('admin', 'super_admin'
 
 v1Router.get('/admin/reports', requireAuth, requireRole('admin', 'super_admin'), async (_req, res) => {
   const admin = getSupabaseAdmin();
-  const [regsRes, attRes, schoolsRes] = await Promise.all([
-    admin.from('event_registrations').select('id, school_id, last_study_year, current_city, source, status, created_at').neq('status', 'deactivated'),
-    admin.from('attendance').select('registration_id, event_date, status, counter_id').eq('status', 'checked_in'),
+  const [regs, att, schoolsRes] = await Promise.all([
+    fetchAllRows<{ id: string; school_id: string | null; last_study_year: number | null; current_city: string | null; source: string; status: string; created_at: string }>((from, to) =>
+      admin
+        .from('event_registrations')
+        .select('id, school_id, last_study_year, current_city, source, status, created_at')
+        .neq('status', 'deactivated')
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    fetchAllRows<{ registration_id: string; event_date: string; status: string; counter_id: string | null }>((from, to) =>
+      admin
+        .from('attendance')
+        .select('registration_id, event_date, status, counter_id')
+        .eq('status', 'checked_in')
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
     admin.from('schools').select('id, name_gu, name_en'),
   ]);
-  const regs = regsRes.data ?? [];
-  const att = attRes.data ?? [];
+  const regsRes = { data: regs };
+  const attRes = { data: att };
   const schoolName = new Map((schoolsRes.data ?? []).map((s) => [s.id, `${s.name_gu} (${s.name_en})`]));
 
   const bySchool: Record<string, number> = {};
@@ -997,11 +1037,16 @@ v1Router.post('/admin/exports', requireAuth, requireRole('admin', 'super_admin')
     exportType: string; format: 'xlsx' | 'csv'; schoolId?: string; dateFrom?: string; dateTo?: string; columns?: string[];
   };
 
-  let regsQ = admin.from('event_registrations').select('id, registration_id, full_name, mobile_e164, mobile_verified, whatsapp_e164, school_id, school_other_text, last_study_year, birth_place, current_city, current_address, year_of_birth, qualification, occupation, email, additional_note, source, status, duplicate_review_status, created_at, schools(name_gu, name_en)');
-  if (schoolId) regsQ = regsQ.eq('school_id', schoolId);
-  if (dateFrom) regsQ = regsQ.gte('created_at', `${dateFrom}T00:00:00Z`);
-  if (dateTo) regsQ = regsQ.lte('created_at', `${dateTo}T23:59:59Z`);
-  const { data: regs } = await regsQ;
+  const regs = await fetchAllRows<Record<string, unknown>>((from, to) => {
+    let regsQ = admin
+      .from('event_registrations')
+      .select('id, registration_id, full_name, mobile_e164, mobile_verified, whatsapp_e164, school_id, school_other_text, last_study_year, birth_place, current_city, current_address, year_of_birth, qualification, occupation, email, additional_note, source, status, duplicate_review_status, created_at, schools(name_gu, name_en)')
+      .order('id', { ascending: true });
+    if (schoolId) regsQ = regsQ.eq('school_id', schoolId);
+    if (dateFrom) regsQ = regsQ.gte('created_at', `${dateFrom}T00:00:00Z`);
+    if (dateTo) regsQ = regsQ.lte('created_at', `${dateTo}T23:59:59Z`);
+    return regsQ.range(from, to);
+  });
 
   let headers = [
     { key: 'registration_id', label: 'Registration ID' },
@@ -1016,14 +1061,21 @@ v1Router.post('/admin/exports', requireAuth, requireRole('admin', 'super_admin')
     { key: 'status', label: 'Status' },
     { key: 'created_at', label: 'Created At' },
   ];
-  let rows: Record<string, unknown>[] = (regs ?? []).map((r) => ({
+  let rows: Record<string, unknown>[] = regs.map((r) => ({
     ...r,
     school: (r.schools as { name_gu?: string } | null)?.name_gu ?? r.school_other_text ?? '',
   }));
 
   if (exportType === 'day1_attendance' || exportType === 'day2_attendance') {
     const dt = exportType === 'day1_attendance' ? env.EVENT_DAY_1 : env.EVENT_DAY_2;
-    const { data: att } = await admin.from('attendance').select('*, event_registrations(registration_id, full_name, last_study_year)').eq('event_date', dt);
+    const att = await fetchAllRows<Record<string, unknown>>((from, to) =>
+      admin
+        .from('attendance')
+        .select('*, event_registrations(registration_id, full_name, last_study_year)')
+        .eq('event_date', dt)
+        .order('id', { ascending: true })
+        .range(from, to),
+    );
     headers = [
       { key: 'reg_code', label: 'Registration ID' },
       { key: 'full_name', label: 'Full Name' },
@@ -1033,20 +1085,34 @@ v1Router.post('/admin/exports', requireAuth, requireRole('admin', 'super_admin')
       { key: 'status', label: 'Status' },
       { key: 'correction_reason', label: 'Correction Reason' },
     ];
-    rows = (att ?? []).map((a) => ({
+    rows = att.map((a) => ({
       ...a,
       reg_code: (a.event_registrations as { registration_id?: string } | null)?.registration_id ?? '',
       full_name: (a.event_registrations as { full_name?: string } | null)?.full_name ?? '',
     }));
   } else if (exportType === 'not_attended') {
-    const { data: att } = await admin.from('attendance').select('registration_id').eq('status', 'checked_in');
-    const attendedSet = new Set((att ?? []).map((a) => a.registration_id));
+    const att = await fetchAllRows<{ registration_id: string }>((from, to) =>
+      admin
+        .from('attendance')
+        .select('registration_id')
+        .eq('status', 'checked_in')
+        .order('id', { ascending: true })
+        .range(from, to),
+    );
+    const attendedSet = new Set(att.map((a) => a.registration_id));
     rows = rows.filter((r) => !attendedSet.has(String(r.id)));
   } else if (exportType === 'school_wise') {
-    const { data: att } = await admin.from('attendance').select('registration_id, event_date, status').eq('status', 'checked_in');
+    const att = await fetchAllRows<{ registration_id: string; event_date: string; status: string }>((from, to) =>
+      admin
+        .from('attendance')
+        .select('registration_id, event_date, status')
+        .eq('status', 'checked_in')
+        .order('id', { ascending: true })
+        .range(from, to),
+    );
     const summary = buildSchoolWiseSummary(
       rows.map((r) => ({ id: String(r.id), school: String(r.school), status: String(r.status) })),
-      (att ?? []).map((a) => ({ registration_id: String(a.registration_id), event_date: String(a.event_date), status: String(a.status) })),
+      att.map((a) => ({ registration_id: String(a.registration_id), event_date: String(a.event_date), status: String(a.status) })),
       env.EVENT_DAY_1,
       env.EVENT_DAY_2,
     );

@@ -10,6 +10,7 @@ import { normalizePhone } from '../../utils/phone.js';
 import { normalizeNameForMatch, trimCollapseSpaces } from '../../utils/normalize.js';
 import { sanitizeSpreadsheetCell } from '../../utils/formula-safe.js';
 import { hashIp } from '../../utils/qr-crypto.js';
+import { fetchAllRows } from '../../utils/paginate.js';
 
 const LIVE_SHEET_BATCH_FILENAME = 'google_sheet_live_sync';
 
@@ -316,28 +317,55 @@ sheetsSyncRouter.get(
   requireSheetsSecret,
   async (_req, res) => {
     const admin = getSupabaseAdmin();
-    const [regsRes, attRes, schoolsRes, mealTypesRes, selRes, allocRes, issueRes, alumniCountRes] = await Promise.all([
-      admin
-        .from('event_registrations')
-        .select('id, registration_id, full_name, mobile_e164, school_id, school_other_text, last_study_year, village, current_city, current_address, occupation, source, status, created_at')
-        .neq('status', 'deactivated')
-        .order('created_at', { ascending: true }),
-      admin
-        .from('attendance')
-        .select('registration_id, event_date, check_in_time, scan_method, status')
-        .eq('status', 'checked_in')
-        .order('check_in_time', { ascending: true }),
+    const [regs, attRows, schoolsRes, mealTypesRes, selData, allocData, issueData, alumniCountRes] = await Promise.all([
+      fetchAllRows<Record<string, unknown>>((from, to) =>
+        admin
+          .from('event_registrations')
+          .select('id, registration_id, full_name, mobile_e164, school_id, school_other_text, last_study_year, village, current_city, current_address, occupation, source, status, created_at')
+          .neq('status', 'deactivated')
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      fetchAllRows<Record<string, unknown>>((from, to) =>
+        admin
+          .from('attendance')
+          .select('registration_id, event_date, check_in_time, scan_method, status')
+          .eq('status', 'checked_in')
+          .order('check_in_time', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
       admin.from('schools').select('id, name_en, name_gu'),
       admin.from('meal_types').select('id, code, event_date, name_en, sort_order').eq('is_active', true).order('sort_order', { ascending: true }),
-      admin.from('meal_selections').select('registration_id, meal_type_id, selected').eq('selected', true),
-      admin.from('meal_allocations').select('registration_id, meal_type_id, allocated_qty'),
-      admin.from('meal_issuances').select('registration_id, meal_type_id, issued_qty'),
+      fetchAllRows((from, to) =>
+        admin
+          .from('meal_selections')
+          .select('registration_id, meal_type_id, selected')
+          .eq('selected', true)
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      fetchAllRows((from, to) =>
+        admin
+          .from('meal_allocations')
+          .select('registration_id, meal_type_id, allocated_qty')
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
+      fetchAllRows((from, to) =>
+        admin
+          .from('meal_issuances')
+          .select('registration_id, meal_type_id, issued_qty')
+          .order('id', { ascending: true })
+          .range(from, to),
+      ),
       admin.from('alumni_master').select('id', { count: 'exact', head: true }),
     ]);
-    if (regsRes.error) throw regsRes.error;
-    if (attRes.error) throw attRes.error;
-
-    const regs = (regsRes.data ?? []) as Record<string, unknown>[];
+    const attRes = { data: attRows };
+    const selRes = { data: selData };
+    const allocRes = { data: allocData };
+    const issueRes = { data: issueData };
     const regById = new Map(regs.map((r) => [String(r.id), r]));
     const schoolById = new Map((schoolsRes.data ?? []).map((s) => [String(s.id), String(s.name_en || s.name_gu || '')]));
     const mealTypes = (mealTypesRes.data ?? []) as { id: string; code: string; event_date: string; name_en: string; sort_order: number }[];
