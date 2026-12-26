@@ -63,6 +63,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [loggingIn, setLoggingIn] = useState(false);
   const [loginErr, setLoginErr] = useState<string | null>(null);
 
   useEffect(() => {
@@ -74,6 +75,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loggingIn) return;
+    setLoggingIn(true);
     setLoginErr(null);
     try {
       const res = await apiRequest<{ profile: StaffProfile }>('/auth/login', {
@@ -83,6 +86,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       setProfile(res.profile);
     } catch (err) {
       setLoginErr(err instanceof Error ? err.message : 'Login failed');
+    } finally {
+      setLoggingIn(false);
     }
   };
 
@@ -115,8 +120,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <span className="text-xs font-semibold">Password</span>
             <input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 w-full rounded-xl border border-[#d6c5a9] px-3 py-2.5 text-sm" />
           </label>
-          <button type="submit" className="w-full rounded-xl bg-[#6b1426] text-white py-3 font-bold text-sm hover:bg-[#5e1020]">
-            Sign In
+          <button type="submit" disabled={loggingIn} className="w-full rounded-xl bg-[#6b1426] text-white py-3 font-bold text-sm hover:bg-[#5e1020] disabled:opacity-60">
+            {loggingIn ? 'Signing in...' : 'Sign In'}
           </button>
           <Link href="/" className="block text-center text-xs text-[#6b1426] underline">← Back to public site</Link>
         </form>
