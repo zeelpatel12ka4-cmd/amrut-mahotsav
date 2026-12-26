@@ -193,16 +193,30 @@ describe('Attendee requested meal pass quantities', () => {
         { meal_type_id: 'mt-1', selected: true, requested_qty: 2 },
       ],
       allocations: [
-        { meal_type_id: 'mt-1', allocated_qty: 3, allocated_by: null, allocated_at: null, counter_id: null },
+        { meal_type_id: 'mt-1', allocated_qty: 3, allocated_by: 'vol-1', allocated_at: '2026-12-26T04:00:00Z', counter_id: null },
       ],
       issuances: [],
       actorRole: 'volunteer',
     });
     expect(status[0].requestedQty).toBe(4);
     expect(status[0].defaultQty).toBe(4);
+    expect(status[0].hasAllocation).toBe(false);
     expect(status[1].requestedQty).toBe(2);
     expect(status[1].defaultQty).toBe(3); // already allocated overrides requested
+    expect(status[1].hasAllocation).toBe(true);
     expect(status[2].requestedQty).toBe(0);
     expect(status[2].defaultQty).toBe(0);
+
+    // Explicitly reduced/zeroed allocation (requested 6 -> confirmed 0) MUST stay 0, never snap back to 6!
+    const zeroed = buildRegistrationMealStatus({
+      mealTypes: mts,
+      selections: [{ meal_type_id: 'mt-0', selected: true, requested_qty: 6 }],
+      allocations: [{ meal_type_id: 'mt-0', allocated_qty: 0, allocated_by: 'vol-1', allocated_at: '2026-12-26T05:00:00Z', counter_id: null }],
+      issuances: [],
+      actorRole: 'admin',
+    });
+    expect(zeroed[0].hasAllocation).toBe(true);
+    expect(zeroed[0].requestedQty).toBe(6);
+    expect(zeroed[0].defaultQty).toBe(0);
   });
 });

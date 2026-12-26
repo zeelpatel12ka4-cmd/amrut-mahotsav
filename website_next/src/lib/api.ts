@@ -86,6 +86,7 @@ export interface MealStatusRow {
   subtitleEn: string | null;
   subtitleGu: string | null;
   selected: boolean;
+  hasAllocation?: boolean;
   requestedQty?: number;
   defaultQty?: number;
   allocatedQty: number;

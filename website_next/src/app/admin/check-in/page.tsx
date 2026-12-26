@@ -84,6 +84,7 @@ function buildDefaultMealsFromSelection(
       subtitleEn: m.subtitle_en,
       subtitleGu: m.subtitle_gu,
       selected,
+      hasAllocation: false,
       requestedQty: reqQty,
       defaultQty: reqQty,
       allocatedQty: 0,
@@ -172,9 +173,11 @@ export default function AdminCheckInBackupPage() {
   const hydrateQtyDraft = (meals: MealStatusRow[]) => {
     const draft: Record<string, string> = {};
     for (const m of meals) {
-      const def = m.allocatedQty > 0
+      const def = m.hasAllocation
         ? m.allocatedQty
-        : (m.defaultQty ?? (m.selected ? Math.max(1, m.requestedQty ?? 1) : 0));
+        : (m.allocatedQty > 0
+            ? m.allocatedQty
+            : (m.defaultQty ?? (m.selected ? Math.max(1, m.requestedQty ?? 1) : 0)));
       draft[m.code] = String(def);
     }
     setQtyDraft(draft);
@@ -911,11 +914,37 @@ export default function AdminCheckInBackupPage() {
                             <div className="text-sm font-bold text-[#3d0b16]">{m.nameEn}</div>
                             <div className="text-[11px] text-[#6a5256]">{m.nameGu}</div>
                           </div>
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                            m.selected ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-600'
-                          }`}>
-                            {m.selected ? `Requested: ${Math.max(1, m.requestedQty ?? 1)}` : 'Not selected'}
-                          </span>
+                          {(() => {
+                            const req = Math.max(0, m.requestedQty ?? 0);
+                            const processed = Boolean(m.hasAllocation || m.issuedQty > 0);
+                            if (processed && m.allocatedQty > 0) {
+                              return (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 bg-emerald-100 text-emerald-800">
+                                  Confirmed: {m.allocatedQty}
+                                  {m.selected && req > 0 && req !== m.allocatedQty ? ` (req ${req})` : ''}
+                                </span>
+                              );
+                            }
+                            if (processed && m.allocatedQty === 0) {
+                              return (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 bg-gray-200 text-gray-700">
+                                  {m.selected && req > 0 ? `Set to 0 (req ${req})` : 'Not selected'}
+                                </span>
+                              );
+                            }
+                            if (m.selected) {
+                              return (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 bg-amber-100 text-amber-900">
+                                  Requested: {Math.max(1, req)}
+                                </span>
+                              );
+                            }
+                            return (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 bg-gray-200 text-gray-600">
+                                Not selected
+                              </span>
+                            );
+                          })()}
                         </div>
 
                         <div className="flex items-center justify-between gap-2">

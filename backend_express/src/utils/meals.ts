@@ -334,14 +334,17 @@ export function buildRegistrationMealStatus(input: {
     const selected = Boolean(selRow?.selected);
     const requestedQty = selected ? Math.max(1, Number(selRow?.requested_qty ?? 1)) : 0;
     const alloc = allocMap.get(mt.id);
+    // Treat an allocation row as processed when it has a real volunteer/timestamp (even if qty = 0!)
+    // or a positive qty; unallocated placeholder rows (null actor & timestamp, qty 0) fall back to requestedQty.
+    const hasAllocation = Boolean(alloc && (alloc.allocated_by !== null || alloc.allocated_at !== null || Number(alloc.allocated_qty ?? 0) > 0));
     const allocatedQty = Number(alloc?.allocated_qty ?? 0);
     const issuedQty = issueMap.get(mt.id) ?? 0;
     const remainingQty = Math.max(0, allocatedQty - issuedQty);
     const allocatedBy = alloc?.allocated_by ?? null;
     const isAdmin = input.actorRole === 'admin' || input.actorRole === 'super_admin';
-    // Default quantity shown to volunteer at check-in desk:
-    //   allocatedQty (if already processed) -> attendee's requestedQty -> 0 if unselected.
-    const defaultQty = allocatedQty > 0 ? allocatedQty : (selected ? requestedQty : 0);
+    // Once a meal_allocations row exists (even with allocated_qty = 0), keep the saved
+    // allocatedQty instead of snapping back to the attendee's original requestedQty!
+    const defaultQty = hasAllocation ? allocatedQty : (selected ? requestedQty : 0);
 
     return {
       mealTypeId: mt.id,
@@ -353,6 +356,7 @@ export function buildRegistrationMealStatus(input: {
       subtitleEn: mt.subtitle_en,
       subtitleGu: mt.subtitle_gu,
       selected,
+      hasAllocation,
       requestedQty,
       defaultQty,
       allocatedQty,
