@@ -97,9 +97,9 @@ class _FakeApiClient extends ApiClient {
         'day1CheckedIn': false,
         'day2CheckedIn': true,
         'meals': [
-          {'mealTypeId': 'mt-1', 'code': 'd1_breakfast', 'eventDate': '2026-12-26', 'nameEn': 'Morning Breakfast', 'nameGu': 'સવારનો નાસ્તો', 'selected': true, 'requestedQty': 3, 'defaultQty': 3, 'allocatedQty': 3, 'issuedQty': 3, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
-          {'mealTypeId': 'mt-2', 'code': 'd1_lunch', 'eventDate': '2026-12-26', 'nameEn': 'Lunch', 'nameGu': 'બપોરનું ભોજન', 'selected': true, 'requestedQty': 2, 'defaultQty': 2, 'allocatedQty': 0, 'issuedQty': 0, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
-          {'mealTypeId': 'mt-3', 'code': 'd1_dinner', 'eventDate': '2026-12-26', 'nameEn': 'Dinner', 'nameGu': 'રાત્રિનું ભોજન', 'selected': false, 'requestedQty': 0, 'defaultQty': 0, 'allocatedQty': 0, 'issuedQty': 0, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
+          {'mealTypeId': 'mt-1', 'code': 'd1_breakfast', 'eventDate': '2026-12-26', 'nameEn': 'Morning Breakfast', 'nameGu': 'સવારનો નાસ્તો', 'selected': true, 'hasAllocation': true, 'requestedQty': 3, 'defaultQty': 3, 'allocatedQty': 3, 'issuedQty': 3, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
+          {'mealTypeId': 'mt-2', 'code': 'd1_lunch', 'eventDate': '2026-12-26', 'nameEn': 'Lunch', 'nameGu': 'બપોરનું ભોજન', 'selected': true, 'hasAllocation': false, 'requestedQty': 2, 'defaultQty': 2, 'allocatedQty': 0, 'issuedQty': 0, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
+          {'mealTypeId': 'mt-3', 'code': 'd1_dinner', 'eventDate': '2026-12-26', 'nameEn': 'Dinner', 'nameGu': 'રાત્રિનું ભોજન', 'selected': false, 'hasAllocation': false, 'requestedQty': 0, 'defaultQty': 0, 'allocatedQty': 0, 'issuedQty': 0, 'remainingQty': 0, 'canEditAllocation': true, 'lockedByOtherVolunteer': false},
         ],
       };
     }
@@ -239,7 +239,7 @@ void main() {
     expect(find.text('Rameshbhai (Mock)'), findsOneWidget);
     expect(find.text('Checked In ✓'), findsOneWidget);
     expect(find.text('Day 2 (27 Dec) ✓'), findsOneWidget);
-    expect(find.text('Requested: 3 • Issued: 3'), findsOneWidget);
+    expect(find.text('Confirmed: 3 • Issued: 3'), findsOneWidget);
     expect(find.text('Requested: 2 • Issued: 0'), findsOneWidget);
     expect(find.text('Not selected • Issued: 0'), findsOneWidget);
     expect(find.text('Update & Issue Meal Passes'), findsOneWidget);

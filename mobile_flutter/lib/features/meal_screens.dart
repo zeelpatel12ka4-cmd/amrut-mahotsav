@@ -483,11 +483,14 @@ class _MealAllocationScreenState extends State<MealAllocationScreen> {
     for (final raw in meals) {
       final m = raw as Map;
       final code = m['code'].toString();
+      final hasAlloc = m['hasAllocation'] == true;
       final alloc = (m['allocatedQty'] as num?)?.toInt() ?? 0;
-      final def = alloc > 0
+      final def = hasAlloc
           ? alloc
-          : ((m['defaultQty'] as num?)?.toInt() ??
-              (m['selected'] == true ? ((m['requestedQty'] as num?)?.toInt() ?? 1).clamp(1, 100) : 0));
+          : (alloc > 0
+              ? alloc
+              : ((m['defaultQty'] as num?)?.toInt() ??
+                  (m['selected'] == true ? ((m['requestedQty'] as num?)?.toInt() ?? 1).clamp(1, 100) : 0)));
       if (_qtyCtrls.containsKey(code)) {
         _qtyCtrls[code]!.text = def.toString();
       } else {
@@ -759,8 +762,20 @@ class _MealAllocationScreenState extends State<MealAllocationScreen> {
                                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                                       ),
                                       Text(
-                                        '${selected ? l.tr('માંગેલ: ${(m['requestedQty'] as num?)?.toInt() ?? 1}', 'Requested: ${(m['requestedQty'] as num?)?.toInt() ?? 1}') : l.tr('ન પસંદ કરેલ', 'Not selected')} • Issued: $issued',
-                                        style: TextStyle(fontSize: 11, color: selected ? Colors.green.shade800 : Colors.black54),
+                                        () {
+                                          final req = (m['requestedQty'] as num?)?.toInt() ?? (selected ? 1 : 0);
+                                          final allocQty = (m['allocatedQty'] as num?)?.toInt() ?? 0;
+                                          final processed = m['hasAllocation'] == true || issued > 0;
+                                          if (processed && allocQty > 0) {
+                                            final suffix = (selected && req > 0 && req != allocQty) ? ' (req $req)' : '';
+                                            return '${l.tr('કન્ફર્મ: $allocQty', 'Confirmed: $allocQty')}$suffix • Issued: $issued';
+                                          }
+                                          if (processed && allocQty == 0) {
+                                            return '${selected && req > 0 ? l.tr('0 કરેલ (માંગેલ $req)', 'Set to 0 (req $req)') : l.tr('ન પસંદ કરેલ', 'Not selected')} • Issued: $issued';
+                                          }
+                                          return '${selected ? l.tr('માંગેલ: ${req < 1 ? 1 : req}', 'Requested: ${req < 1 ? 1 : req}') : l.tr('ન પસંદ કરેલ', 'Not selected')} • Issued: $issued';
+                                        }(),
+                                        style: TextStyle(fontSize: 11, color: (m['hasAllocation'] == true && ((m['allocatedQty'] as num?)?.toInt() ?? 0) > 0) ? Colors.green.shade800 : (selected ? Colors.amber.shade900 : Colors.black54)),
                                       ),
                                     ],
                                   ),
